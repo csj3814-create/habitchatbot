@@ -194,4 +194,17 @@ test('one visibility check serves the status API and the mp4 for a few seconds',
     result = Buffer.from('mp4');
     assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 200);
     assert.equal(checks, 5);
+
+    // 확인이 5초보다 오래 걸려도 그동안 온 영상 요청은 같은 확인을 기다리고, 시간은 끝난 뒤부터 센다.
+    clock = 20000;
+    release = (resolve) => { clock += 6000; setTimeout(resolve, 200); };
+    const status = app.get(`/video/${CODE}/status`);
+    while (checks < 6) await new Promise((resolve) => setTimeout(resolve, 5));
+    const mp4 = app.get(`/v/${CODE}.mp4`);
+    assert.equal((await (await status).json()).status, 'ready');
+    assert.equal((await mp4).status, 200);
+    assert.equal(checks, 6);
+    clock = 26000 + 4999;
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 200);
+    assert.equal(checks, 6);
 });

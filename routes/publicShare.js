@@ -56,26 +56,31 @@ function readShareCode(req) {
 const VISIBILITY_CHECK_TTL_MS = 5 * 1000;
 
 function createServableCheck(deps, { ttlMs = VISIBILITY_CHECK_TTL_MS, now = Date.now } = {}) {
+    // doneAt 은 확인이 끝난 시각. 아직 도는 확인(null)은 얼마나 걸리든 나눠 쓴다.
     const recent = new Map();
+    const fresh = (entry, at) => entry.doneAt === null || at - entry.doneAt < ttlMs;
     return function checkServable(shareCode) {
         const at = now();
         const cached = recent.get(shareCode);
-        if (cached && at - cached.at < ttlMs) {
+        if (cached && fresh(cached, at)) {
             return cached.promise;
         }
         for (const [code, entry] of recent) {
-            if (at - entry.at >= ttlMs) recent.delete(code);
+            if (!fresh(entry, at)) recent.delete(code);
         }
 
         const entry = {
-            at,
+            doneAt: null,
             promise: Promise.resolve().then(() => deps.getServableHaebitVideo(shareCode, deps.getHaebitVideoPayload))
         };
         recent.set(shareCode, entry);
         const forget = () => {
             if (recent.get(shareCode) === entry) recent.delete(shareCode);
         };
-        entry.promise.then((video) => { if (!video) forget(); }, forget);
+        entry.promise.then((video) => {
+            if (video) entry.doneAt = now();
+            else forget();
+        }, forget);
         return entry.promise;
     };
 }

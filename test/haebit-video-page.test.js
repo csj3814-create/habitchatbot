@@ -147,9 +147,13 @@ test('a video the browser keeps failing to open stops asking after one recheck',
     assert.match(page.element('status').textContent, /영상을 불러오지 못했어요/);
     assert.equal(page.element('retry').style.display, 'grid');
 
-    // 사용자가 다시 확인을 누르면 처음부터 다시 연다.
+    // 사용자가 다시 확인을 누르면 처음부터 다시 연다. 실패 횟수도 처음부터 세서, 다음 실패에는 상태를 다시 묻는다.
     page.element('retry').dispatch('click');
     await flush();
+    assert.equal(video.getAttribute('src'), '/v/abc123XY.mp4');
+    video.dispatch('error');
+    await flush();
+    assert.equal(page.fetches(), 4);
     assert.equal(video.getAttribute('src'), '/v/abc123XY.mp4');
 });
 
