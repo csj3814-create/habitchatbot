@@ -419,6 +419,54 @@ test('messengerbot freeform prompt uses student honorific guidance', async () =>
     assert.doesNotMatch(capturedPrompt, /이름을 부를 때는 '최석재 코치님'/);
 });
 
+test('messengerbot keeps weight and glucose out of the group room', async () => {
+    let habitsOptions = null;
+    let capturedPrompt = null;
+
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks({
+            '../commands/myHabits': {
+                handleMyHabits: async (user, options) => {
+                    habitsOptions = options;
+                    return 'HABITS';
+                }
+            },
+            '../modules/appFirebase': {
+                getUserRecords: async () => [{
+                    date: '2026-12-03',
+                    exercise: { cardioList: [{ imageUrl: 'https://example.com/run.jpg' }] },
+                    metrics: { weight: 71.4, glucose: 132 }
+                }]
+            },
+            '../modules/userMapping': {
+                getMapping: async () => ({ googleUid: 'app-user-1' }),
+                getDisplayName: (user) => user.displayName
+            }
+        })
+    );
+
+    const router = createMessengerbotRouter({
+        getChatSession() {
+            return {
+                async sendMessage(prompt) {
+                    capturedPrompt = prompt;
+                    return { response: { text: () => 'AI' } };
+                }
+            };
+        }
+    });
+
+    const habits = await postJsonToRouter(router, { room: 'open-chat', msg: '!내습관', sender: '김해빛' });
+    assert.equal(habits.json.reply, 'HABITS');
+    assert.deepEqual(habitsOptions, { sharedRoom: true });
+
+    const coach = await postJsonToRouter(router, { room: 'open-chat', msg: '오늘 운동 어땠어요?', sender: '김해빛' });
+    assert.equal(coach.status, 200);
+    assert.match(capturedPrompt, /운동: 유산소 1개/);
+    assert.doesNotMatch(capturedPrompt, /체중|혈당|71\.4|132/);
+});
+
 test('messengerbot share command replies with the app share-card link only', async () => {
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),

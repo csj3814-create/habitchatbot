@@ -134,7 +134,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
             }
 
             if (command === '내습관' || command === '기록') {
-                return res.json({ reply: await handleMyHabits(user) });
+                return res.json({ reply: await handleMyHabits(user, { sharedRoom: true }) });
             }
 
             if (command === '주간' || command === '주간리포트') {
@@ -289,8 +289,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
                             if (mind.length > 0) parts.push(`마음: ${mind.join(', ')}`);
                         }
 
-                        if (latest.metrics?.weight) parts.push(`체중: ${latest.metrics.weight}kg`);
-                        if (latest.metrics?.glucose) parts.push(`혈당: ${latest.metrics.glucose}`);
+                        // 체중·혈당은 넣지 않는다. 답이 약 200명이 보는 방에 그대로 올라간다.
 
                         const dietDays = recentRecords.filter(hasDiet).length;
                         const exerciseDays = recentRecords.filter(hasExercise).length;

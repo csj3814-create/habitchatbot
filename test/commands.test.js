@@ -905,6 +905,83 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
     assert.doesNotMatch(result, /사용자님의 습관 현황/);
 });
 
+// 단톡방은 약 200명이 본다. 체중·혈당(앱 방침의 민감정보)과 마음을 숨긴 회원의 감사일기는 싣지 않는다.
+function loadMyHabitsForPrivacy({ record, profile = null, profileFails = false }) {
+    const { normalizeShareSettings, resolveEffectiveShareSettings } = require('../modules/appFirebase');
+    return loadWithMocks(
+        path.join(__dirname, '..', 'commands', 'myHabits.js'),
+        {
+            '../modules/appFirebase': {
+                getUserRecords: async () => [record],
+                getUserProfile: async () => {
+                    if (profileFails) throw new Error('UNAVAILABLE');
+                    return profile;
+                },
+                normalizeShareSettings,
+                resolveEffectiveShareSettings
+            },
+            '../modules/userMapping': {
+                getMapping: async () => ({ googleUid: 'app-user-1' }),
+                getDisplayName: () => '김해빛'
+            },
+            '../modules/leaderboardLabels': {
+                loadLeaderboardLabels: async () => ({ 'app-user-1': '김해빛' })
+            }
+        }
+    ).handleMyHabits;
+}
+
+const PRIVATE_RECORD = {
+    date: '2026-12-03',
+    sleepAndMind: { gratitude: '가족과 저녁을 먹어서 감사해요' },
+    metrics: { weight: 71.4, glucose: 132 },
+    shareSettings: {}
+};
+
+test('the group room never shows weight or glucose, the 1:1 channel still does', async () => {
+    const handleMyHabits = loadMyHabitsForPrivacy({ record: PRIVATE_RECORD, profile: {} });
+
+    const room = await handleMyHabits({ displayName: '김해빛' }, { sharedRoom: true });
+    assert.doesNotMatch(room, /71\.4|kg|132/);
+    assert.match(room, /체중·혈당은 앱이나 해빛코치 1:1의 !내습관에서 볼 수 있어요/);
+
+    const direct = await handleMyHabits({ displayName: '김해빛' });
+    assert.match(direct, /체중 71\.4kg \| 혈당 132/);
+    assert.doesNotMatch(direct, /해빛코치 1:1/);
+
+    const noMetrics = await loadMyHabitsForPrivacy({ record: { ...PRIVATE_RECORD, metrics: {} }, profile: {} })(
+        { displayName: '김해빛' }, { sharedRoom: true }
+    );
+    assert.doesNotMatch(noMetrics, /체중·혈당/);
+});
+
+test('the group room quotes gratitude only when the member shares their mind', async () => {
+    const quote = /감사: "가족과 저녁을/;
+
+    const shared = await loadMyHabitsForPrivacy({ record: PRIVATE_RECORD, profile: {} })(
+        { displayName: '김해빛' }, { sharedRoom: true }
+    );
+    assert.match(shared, quote);
+
+    // 그날은 공개로 저장했지만 나중에 회원 설정에서 마음을 숨겼다(앱 v607).
+    const hiddenLater = loadMyHabitsForPrivacy({
+        record: PRIVATE_RECORD,
+        profile: { settings: { shareSettings: { hideMind: true } } }
+    });
+    const room = await hiddenLater({ displayName: '김해빛' }, { sharedRoom: true });
+    assert.doesNotMatch(room, quote);
+    assert.match(room, /감사: 기록 있음/);
+    // 1:1 에서는 본인에게 그대로 보인다.
+    assert.match(await hiddenLater({ displayName: '김해빛' }), quote);
+
+    // 설정을 못 읽으면 방에는 인용하지 않는다.
+    const unknown = await loadMyHabitsForPrivacy({ record: PRIVATE_RECORD, profileFails: true })(
+        { displayName: '김해빛' }, { sharedRoom: true }
+    );
+    assert.doesNotMatch(unknown, quote);
+    assert.match(unknown, /감사: 기록 있음/);
+});
+
 test('handleBestRecords summarizes the previous Monday-Sunday top 3', async () => {
     const queriedRanges = [];
     const { handleBestRecords } = loadWithMocks(
