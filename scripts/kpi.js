@@ -6,8 +6,10 @@
  *
  * 서버와 같은 키 파일을 쓴다: serviceAccountKey.json(봇 RTDB), appServiceAccountKey.json(앱 Firestore).
  *
- * 1. 연결: user_mappings 를 회원(googleUid)별로 묶는다. 처음 연결한 때가 7일 안이면 신규,
- *    그 전에 이미 연결된 회원이 7일 안에 다시 연결했으면 재연결로 따로 센다.
+ * 1. 연결: user_mappings 를 회원(googleUid)별로 묶는다. 기간이 끝난 뒤에 생긴 키는 뺀다.
+ *    처음 연결한 때가 7일 안이면 신규, 그 전에 이미 연결된 회원이 7일 안에 다시 연결했으면 재연결.
+ *    그룹방에서 대화명을 바꿔 코드로 다시 연결하면 옛 키는 지워지고 새 키에 previousIdentityKey 가
+ *    남는다(modules/chatLink.js linkByCode). 처음 연결 시각은 사라지므로 이런 키는 재연결로 센다.
  * 2. 연결 코드: 코드를 쓰면 앱 문서에서 발급 시각이 지워지고 사용 시각만 남는다. 그래서
  *    「7일 안 사용」+「7일 안 발급, 아직 안 씀」을 발급 수의 근사로 본다.
  * 3. 연결 회원의 최근 7일 기록일: !내습관과 같은 판정(statsHelpers). 보관(탈퇴 유예) 회원은 뺀다.
@@ -46,21 +48,20 @@ function linkTimeMs(mapping) {
     return Date.parse(mapping?.linkedAt || mapping?.registeredAt || '');
 }
 
-/** user_mappings 값들 → 회원 단위 연결 합계. 같은 회원의 키가 여럿(이관·재연결)이어도 한 명이다. */
+/**
+ * user_mappings 값들 → 회원 단위 연결 합계. 같은 회원의 키가 여럿(이관·재연결)이어도 한 명이다.
+ * 기간 끝 뒤에 생긴 키는 그 기간의 연결이 아니다. 시각이 없는 옛 키는 기간 전 연결로 본다.
+ */
 function summarizeLinks(mappings, window) {
     const members = new Map();
     for (const mapping of mappings) {
         const uid = mapping?.googleUid;
         if (!uid) continue;
-        const entry = members.get(uid) || { firstMs: Infinity, firstSource: 'unknown', platforms: new Set(), linkTimes: [] };
         const ms = linkTimeMs(mapping);
-        if (Number.isFinite(ms)) {
-            entry.linkTimes.push(ms);
-            if (ms < entry.firstMs) {
-                entry.firstMs = ms;
-                entry.firstSource = mapping.linkSource || 'unknown';
-            }
-        }
+        if (Number.isFinite(ms) && ms >= window.toMs) continue;
+
+        const entry = members.get(uid) || { platforms: new Set(), links: [] };
+        entry.links.push({ ms, moved: Boolean(mapping.previousIdentityKey), source: mapping.linkSource || 'unknown' });
         entry.platforms.add(mapping.platform || 'legacy');
         members.set(uid, entry);
     }
@@ -70,10 +71,14 @@ function summarizeLinks(mappings, window) {
     let relinked = 0;
     for (const entry of members.values()) {
         for (const platform of entry.platforms) byPlatform[platform] = (byPlatform[platform] || 0) + 1;
-        if (inWindow(entry.firstMs, window)) {
-            newBySource[entry.firstSource] = (newBySource[entry.firstSource] || 0) + 1;
-        } else if (entry.linkTimes.some((ms) => ms !== entry.firstMs && inWindow(ms, window))) {
+        const recent = entry.links.filter((link) => inWindow(link.ms, window)).sort((a, b) => a.ms - b.ms);
+        if (recent.length === 0) continue;
+        // 기간 전 연결이 남아 있거나, 첫 키가 옛 대화명에서 옮겨 온 것이면 이미 연결된 회원이다.
+        const linkedBefore = entry.links.some((link) => !Number.isFinite(link.ms) || link.ms < window.fromMs);
+        if (linkedBefore || recent[0].moved) {
             relinked += 1;
+        } else {
+            newBySource[recent[0].source] = (newBySource[recent[0].source] || 0) + 1;
         }
     }
 
