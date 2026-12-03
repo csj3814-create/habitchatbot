@@ -26,8 +26,8 @@
 - Ask yourself: "Would a staff engineer approve this?"
 - Run tests, check logs, demonstrate correctness
 - Verification commands for this project:
-  - `[replace with actual test command]`
-  - `[replace with actual build command]`
+  - `npm test` (node --test, 전체 테스트)
+  - `node --check <바꾼 파일>` (빌드 단계 없음, 문법 확인)
 
 ### 5. Demand Elegance (Balanced)
 - For non-trivial changes: pause and ask "is there a more elegant way?"

@@ -171,7 +171,7 @@ test('messengerbot dispatches commands from any room, by design', async () => {
     assert.equal(dispatched, 5);
 });
 
-test('messengerbot always blocks connect and register commands in shared rooms', async () => {
+test('messengerbot answers a bare !연결 with a guide and hands coded link commands to the group linker', async () => {
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),
         {
