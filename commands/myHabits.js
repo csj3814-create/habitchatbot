@@ -24,6 +24,7 @@ const {
     hasMeditation,
     getKstDateStr,
     recordsInLastDays,
+    resolveMemberToday,
     countDays,
     progressBar,
     resolveStreak
@@ -69,7 +70,7 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     }
     const streak = resolveStreak(profile, records, todayStr);
     // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 최신 기록을 보인다.
-    const recentRecords = recordsInLastDays(records, 7, todayStr);
+    const recentRecords = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
 
     const dietDays = countDays(recentRecords, hasDiet);
     const exerciseDays = countDays(recentRecords, hasExercise);
@@ -117,8 +118,10 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     }
 
     if (latest.sleepAndMind?.gratitude) {
-        // 단톡방에서 설정을 못 읽었으면 인용하지 않는다. 숨긴 회원의 문장이 방에 나가면 되돌릴 수 없다.
-        const quoteAllowed = !sharedRoom || (profileLoaded && !normalizeShareSettings(
+        // 단톡방에서 회원 설정을 알 수 없으면 인용하지 않는다. 숨긴 회원의 문장이 방에 나가면 되돌릴 수 없다.
+        // 읽기 실패뿐 아니라 회원 문서가 없을 때도 그렇다: 앱은 30일 보관(탈퇴 유예) 중인 회원의
+        // users 문서를 account_holds 로 옮기고 daily_logs 는 남긴다(habitschool functions/account-deletion.js).
+        const quoteAllowed = !sharedRoom || (profileLoaded && profile && !normalizeShareSettings(
             resolveEffectiveShareSettings(latest.shareSettings, profile?.settings?.shareSettings)
         ).hideMind);
         if (quoteAllowed) {

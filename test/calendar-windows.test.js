@@ -10,7 +10,8 @@ const {
     daysBetween,
     recordsInLastDays,
     countDays,
-    calculateStreak
+    calculateStreak,
+    resolveMemberToday
 } = require('../modules/statsHelpers');
 
 const TODAY = '2026-12-03';
@@ -159,4 +160,43 @@ test('when the last 7 days are empty the commands say so instead of showing zero
     assert.match(await category.handleDiet({ displayName: '김해빛' }, null, { todayStr: TODAY }), /기록: 최근 7일 기록이 없어요/);
     assert.match(await category.handleExercise({ displayName: '김해빛' }, null, { todayStr: TODAY }), /기록: 최근 7일 기록이 없어요/);
     assert.match(await category.handleMind({ displayName: '김해빛' }, null, { todayStr: TODAY }), /최근 7일 기록이 없어요/);
+});
+
+test('!주간 does not call a week empty when its records only fall outside the four bars', async () => {
+    // 명상만 한 날, 체중만 적은 날, 마음을 숨긴 회원의 감사(점수만 남음)는 네 막대에 들지 않는다.
+    const { handleWeekly } = loadWithMocks(
+        path.join(__dirname, '..', 'commands', 'weekly.js'),
+        linkedMocks([
+            { date: '2026-12-01', awardedPoints: { mind: true } },
+            { date: '2026-12-02', metrics: { weight: 70 } },
+            { date: TODAY, sleepAndMind: { meditationDone: true } }
+        ])
+    );
+    const message = await handleWeekly({ displayName: '김해빛' }, { todayStr: TODAY });
+    assert.doesNotMatch(message, /최근 7일 기록이 없어요/);
+    assert.doesNotMatch(message, /가장 잘한 영역/);
+});
+
+test('a member ahead of Korea who records "tomorrow" keeps that record in the window', async () => {
+    // 뉴질랜드 회원이 그곳 12-04 00:30(한국 12-03 20:30)에 남긴 기록은 2026-12-04 로 저장된다.
+    assert.equal(resolveMemberToday(days(['2026-12-04']), TODAY), '2026-12-04');
+    assert.equal(resolveMemberToday(days(['2026-12-02']), TODAY), TODAY);
+    // 모레 날짜는 받아 주지 않는다(resolveStreak 와 같은 하루 허용).
+    assert.equal(resolveMemberToday(days(['2026-12-05']), TODAY), TODAY);
+
+    const records = days(['2026-11-20', '2026-12-04'], { ...DIET_DAY, diet: { lunchUrl: 'https://example.com/l.jpg' } });
+    const habits = await loadWithMocks(path.join(__dirname, '..', 'commands', 'myHabits.js'), linkedMocks(records))
+        .handleMyHabits({ displayName: '김해빛' }, { todayStr: TODAY });
+    assert.match(habits, /식단: █░{6} 1\/7일/);
+    assert.doesNotMatch(habits, /최근 7일 기록이 없어요/);
+
+    const diet = await loadWithMocks(path.join(__dirname, '..', 'commands', 'categoryHabits.js'), linkedMocks(records))
+        .handleDiet({ displayName: '김해빛' }, null, { todayStr: TODAY });
+    assert.match(diet, /기록: █░{6} 1\/7일/);
+
+    const weekly = await loadWithMocks(path.join(__dirname, '..', 'commands', 'weekly.js'), linkedMocks(records))
+        .handleWeekly({ displayName: '김해빛' }, { todayStr: TODAY });
+    assert.match(weekly, /주간 리포트 \(11\/28~12\/04\)/);
+    // 지난주는 11-21~11-27 이라 11-20 기록은 들지 않는다.
+    assert.match(weekly, /식단: ■□{7} 14% \+1/);
 });

@@ -895,6 +895,7 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
                 hasMeditation: () => false,
                 getKstDateStr: () => '2026-06-02',
                 recordsInLastDays: (records) => records,
+                resolveMemberToday: (records, today) => today,
                 countDays: (records, predicate) => records.filter(predicate).length,
                 progressBar: (count) => `${count}/7일`,
                 resolveStreak: () => 1
@@ -983,6 +984,13 @@ test('the group room quotes gratitude only when the member shares their mind', a
     );
     assert.doesNotMatch(unknown, quote);
     assert.match(unknown, /감사: 기록 있음/);
+
+    // 회원 문서가 없다: 30일 보관 중이면 앱이 users 문서를 account_holds 로 옮긴다. 회원 설정을 모르니 인용하지 않는다.
+    const held = loadMyHabitsForPrivacy({ record: PRIVATE_RECORD, profile: null });
+    const heldRoom = await held({ displayName: '김해빛' }, { sharedRoom: true });
+    assert.doesNotMatch(heldRoom, quote);
+    assert.match(heldRoom, /감사: 기록 있음/);
+    assert.match(await held({ displayName: '김해빛' }), quote);
 });
 
 test('handleBestRecords summarizes the previous Monday-Sunday top 3', async () => {

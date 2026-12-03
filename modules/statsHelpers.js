@@ -61,6 +61,16 @@ function recordsInLastDays(records, n, todayStr = getKstDateStr()) {
         && record.date >= from && record.date <= todayStr);
 }
 
+/**
+ * 창을 끝낼 회원 기준 오늘. 한국보다 날짜가 앞선 곳(뉴질랜드·호주 동부)의 회원은 그곳 날짜로
+ * 기록해서 한국의 내일 날짜 기록이 있을 수 있다(resolveStreak 와 같은 허용). 그런 기록이 있으면
+ * 그날을 오늘로 보고 거꾸로 센다. 그래야 방금 남긴 기록이 창 밖으로 빠지지 않고, 창은 늘 n일이다.
+ */
+function resolveMemberToday(records, todayStr = getKstDateStr()) {
+    const tomorrow = shiftDateStr(todayStr, 1);
+    return (records || []).some((record) => record?.date === tomorrow) ? tomorrow : todayStr;
+}
+
 /** 조건에 맞는 기록이 있는 날의 수. 같은 날 문서가 둘이어도 하루로 센다. */
 function countDays(records, predicate) {
     return new Set((records || []).filter(predicate).map((record) => record.date)).size;
@@ -142,6 +152,7 @@ module.exports = {
     shiftDateStr,
     daysBetween,
     recordsInLastDays,
+    resolveMemberToday,
     countDays,
     progressBar,
     calculateStreak,

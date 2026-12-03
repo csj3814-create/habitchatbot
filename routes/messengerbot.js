@@ -38,6 +38,7 @@ const {
     hasMind,
     getKstDateStr,
     recordsInLastDays,
+    resolveMemberToday,
     countDays,
     daysBetween
 } = require('../modules/statsHelpers');
@@ -300,19 +301,17 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
                         // 체중·혈당은 넣지 않는다. 답이 약 200명이 보는 방에 그대로 올라간다.
 
                         // 최근 3건이 아니라 최근 3일(달력)만 센다. 드문드문 기록한 회원을 '3일 연속'처럼 칭찬하지 않게.
-                        const todayStr = getKstDateStr();
+                        const todayStr = resolveMemberToday(recentRecords, getKstDateStr());
                         const lastThreeDays = recordsInLastDays(recentRecords, 3, todayStr);
                         const recentLine = lastThreeDays.length === 0
                             ? `최근 3일 기록 없음(마지막 기록 ${daysBetween(latest.date, todayStr)}일 전)`
                             : `최근 3일 기록: 식단 ${countDays(lastThreeDays, hasDiet)}일 / ` +
                                 `운동 ${countDays(lastThreeDays, hasExercise)}일 / 마음 ${countDays(lastThreeDays, hasMind)}일`;
 
-                        if (parts.length > 0) {
-                            appDataContext = `\n\n[최근 앱 기록]
+                        // 마지막 기록에 체중만 있어도(위에서 뺐다) 최근 3일 줄은 넘긴다.
+                        appDataContext = `\n\n[최근 앱 기록]
 마지막 기록일: ${latest.date}
-${parts.join('\n')}
-${recentLine}`;
-                        }
+${[...parts, recentLine].join('\n')}`;
                     }
                 }
             } catch (error) {

@@ -13,6 +13,7 @@ const {
     getKstDateStr,
     shiftDateStr,
     recordsInLastDays,
+    resolveMemberToday,
     countDays
 } = require('../modules/statsHelpers');
 
@@ -72,10 +73,12 @@ async function handleWeekly(user, { todayStr = getKstDateStr() } = {}) {
         return `${displayName}님은 아직 앱 기록이 없어요.\n해빛스쿨 앱에서 첫 기록을 남긴 뒤 다시 확인해 보세요.`;
     }
 
-    const current = countAreas(recordsInLastDays(records, 7, todayStr));
-    const previous = countAreas(recordsInLastDays(records, 7, shiftDateStr(todayStr, -7)));
+    const endStr = resolveMemberToday(records, todayStr);
+    const thisWeek = recordsInLastDays(records, 7, endStr);
+    const current = countAreas(thisWeek);
+    const previous = countAreas(recordsInLastDays(records, 7, shiftDateStr(endStr, -7)));
 
-    let msg = `${displayName}님의 주간 리포트 (${shortDate(shiftDateStr(todayStr, -6))}~${shortDate(todayStr)})`;
+    let msg = `${displayName}님의 주간 리포트 (${shortDate(shiftDateStr(endStr, -6))}~${shortDate(endStr)})`;
     msg += `\n──────────\n`;
     msg += `식단: ${weeklyBar(current.diet)} ${trendLabel(current.diet, previous.diet)}\n`;
     msg += `운동: ${weeklyBar(current.exercise)} ${trendLabel(current.exercise, previous.exercise)}\n`;
@@ -91,13 +94,17 @@ async function handleWeekly(user, { todayStr = getKstDateStr() } = {}) {
     const strongest = areas.reduce((max, item) => item.count > max.count ? item : max);
     const weakest = areas.reduce((min, item) => item.count < min.count ? item : min);
 
-    if (strongest.count === 0) {
+    // 「기록 없음」은 창 안에 문서가 하나도 없을 때만이다. 명상·체중만 있는 날처럼 네 분야에 안 드는
+    // 기록이 있으면 막대는 0%여도 기록이 없다고 하지 않는다.
+    if (thisWeek.length === 0) {
         msg += `\n최근 7일 기록이 없어요 · 마지막 기록 ${records[records.length - 1].date}`;
         msg += `\n오늘 기록부터 다시 시작해 봐요.`;
         return msg;
     }
 
-    msg += `\n가장 잘한 영역은 ${strongest.label}${hasFinalConsonant(strongest.label) ? '이에요' : '예요'}.`;
+    if (strongest.count > 0) {
+        msg += `\n가장 잘한 영역은 ${strongest.label}${hasFinalConsonant(strongest.label) ? '이에요' : '예요'}.`;
+    }
     if (weakest.count < 3) {
         msg += `\n다음 주에는 ${weakest.label}${hasFinalConsonant(weakest.label) ? '을' : '를'} ${weakest.count + 2}회 정도 목표로 잡아보면 좋아요.`;
     }

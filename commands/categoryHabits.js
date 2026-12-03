@@ -20,6 +20,7 @@ const {
     hasMeditation,
     getKstDateStr,
     recordsInLastDays,
+    resolveMemberToday,
     countDays,
     progressBar
 } = require('../modules/statsHelpers');
@@ -65,7 +66,7 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
         return `${displayName}님은 아직 식단 기록이 없어요.\n해빛스쿨 앱에서 식단을 기록한 뒤 다시 확인해 보세요.`;
     }
 
-    const recent = recordsInLastDays(records, 7, todayStr);
+    const recent = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
     const dietDays = countDays(recent, hasDiet);
     const latest = [...records].reverse().find(record => record.diet) || records[records.length - 1];
     const photos = countDietPhotos(latest);
@@ -126,7 +127,7 @@ async function handleExercise(user, getChatSession = null, { todayStr = getKstDa
         return `${displayName}님은 아직 운동 기록이 없어요.\n해빛스쿨 앱에서 운동을 기록한 뒤 다시 확인해 보세요.`;
     }
 
-    const recent = recordsInLastDays(records, 7, todayStr);
+    const recent = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
     const exerciseDays = countDays(recent, hasExercise);
     const latest = [...records].reverse().find(record => record.exercise);
 
@@ -187,7 +188,7 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
         return `${displayName}님은 아직 마음 기록이 없어요.\n해빛스쿨 앱에서 수면이나 감사 기록을 남긴 뒤 다시 확인해 보세요.`;
     }
 
-    const recent = recordsInLastDays(records, 7, todayStr);
+    const recent = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
     const sleepDays = countDays(recent, hasSleep);
     const gratitudeDays = countDays(recent, hasGratitude);
     const meditationDays = countDays(recent, hasMeditation);

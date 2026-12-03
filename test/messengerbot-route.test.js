@@ -516,6 +516,22 @@ test('messengerbot coach context counts the last 3 calendar days, not the last 3
     ]);
     assert.match(stale, /최근 3일 기록 없음\(마지막 기록 5일 전\)/);
     assert.doesNotMatch(stale, /식단 \d일/);
+
+    // 오늘 아침 체중만 적었다: 체중은 빼도 최근 3일 줄은 남는다.
+    const weighInOnly = await promptFor([
+        { date: '2026-12-02', ...lunch },
+        { date: '2026-12-03', metrics: { weight: 70 } }
+    ]);
+    assert.match(weighInOnly, /마지막 기록일: 2026-12-03\n최근 3일 기록: 식단 1일/);
+    assert.doesNotMatch(weighInOnly, /체중|70kg/);
+
+    // 한국보다 날짜가 앞선 곳의 회원이 「내일」 날짜로 남긴 기록도 센다. '-1일 전'이 되지 않는다.
+    const ahead = await promptFor([
+        { date: '2026-11-20', ...lunch },
+        { date: '2026-12-04', ...lunch }
+    ]);
+    assert.match(ahead, /최근 3일 기록: 식단 1일/);
+    assert.doesNotMatch(ahead, /-\d+일 전/);
 });
 
 test('messengerbot answers 200 with an apology when something fails, so the phone still posts it', async () => {
