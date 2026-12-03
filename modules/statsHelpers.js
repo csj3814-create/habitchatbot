@@ -39,6 +39,33 @@ function getKstDateStr() {
     return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' });
 }
 
+/** YYYY-MM-DD 에 날짜를 더한다. 서버 시간대에 흔들리지 않게 UTC 로 계산한다. */
+function shiftDateStr(dateStr, days) {
+    const date = new Date(`${dateStr}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() + days);
+    return date.toISOString().slice(0, 10);
+}
+
+/** from 에서 to 까지 며칠인지(YYYY-MM-DD 둘). */
+function daysBetween(fromStr, toStr) {
+    return Math.round((Date.parse(`${toStr}T00:00:00Z`) - Date.parse(`${fromStr}T00:00:00Z`)) / 86400000);
+}
+
+/**
+ * today-(n-1)~today 달력 날짜에 든 기록. "최근 7일"은 기록 7건이 아니라 날짜 7일이다.
+ * 기록을 드문드문 남긴 회원의 몇 주 전 기록이 섞이면 실제보다 좋게 나온다.
+ */
+function recordsInLastDays(records, n, todayStr = getKstDateStr()) {
+    const from = shiftDateStr(todayStr, -(n - 1));
+    return (records || []).filter((record) => typeof record?.date === 'string'
+        && record.date >= from && record.date <= todayStr);
+}
+
+/** 조건에 맞는 기록이 있는 날의 수. 같은 날 문서가 둘이어도 하루로 센다. */
+function countDays(records, predicate) {
+    return new Set((records || []).filter(predicate).map((record) => record.date)).size;
+}
+
 /**
  * 프로그레스 바 생성
  * @param {number} count 달성 일수
@@ -56,11 +83,10 @@ function progressBar(count, total = 7, barLength = 7) {
  * @param {Array} records - date 필드를 포함한 기록 배열
  * @returns {number} 연속 달성 일수
  */
-function calculateStreak(records) {
+function calculateStreak(records, todayStr = getKstDateStr()) {
     if (!records || records.length === 0) return 0;
 
     const recordDates = new Set(records.map(r => r.date));
-    const todayStr = getKstDateStr();
 
     // 오늘 기록이 없으면 어제부터 체크 (아직 기록 전인 경우 스트릭 유지)
     const startOffset = recordDates.has(todayStr) ? 0 : 1;
@@ -94,7 +120,7 @@ function calculateStreak(records) {
 function resolveStreak(profile, records, todayStr = getKstDateStr()) {
     const lastLogDate = String(profile?.lastLogDate || '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(lastLogDate)) {
-        return calculateStreak(records);
+        return calculateStreak(records, todayStr);
     }
 
     const yesterday = new Date(`${todayStr}T12:00:00+09:00`);
@@ -113,6 +139,10 @@ module.exports = {
     hasMeditation,
     hasMind,
     getKstDateStr,
+    shiftDateStr,
+    daysBetween,
+    recordsInLastDays,
+    countDays,
     progressBar,
     calculateStreak,
     resolveStreak

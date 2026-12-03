@@ -125,7 +125,7 @@ test('!식단 shows the photo count, the day grade, what was missed and the 7-da
         }
     });
 
-    const message = await handleDiet({ displayName: '김해빛' });
+    const message = await handleDiet({ displayName: '김해빛' }, null, { todayStr: '2026-11-24' });
     assert.match(message, /마지막 기록: 2026-11-24/);
     assert.match(message, /식사 사진: 3장/);
     assert.match(message, /식단 등급: S \(2끼\)/);

@@ -120,9 +120,11 @@ function buildRouterMocks(overrides = {}) {
             getDisplayName: (user) => user.displayName
         },
         '../modules/statsHelpers': {
+            ...require('../modules/statsHelpers'),
             hasDiet: () => false,
             hasExercise: () => false,
-            hasMind: () => false
+            hasMind: () => false,
+            getKstDateStr: () => '2026-12-03'
         },
         ...overrides
     };
@@ -465,6 +467,55 @@ test('messengerbot keeps weight and glucose out of the group room', async () => 
     assert.equal(coach.status, 200);
     assert.match(capturedPrompt, /운동: 유산소 1개/);
     assert.doesNotMatch(capturedPrompt, /체중|혈당|71\.4|132/);
+});
+
+test('messengerbot coach context counts the last 3 calendar days, not the last 3 records', async () => {
+    async function promptFor(records) {
+        let capturedPrompt = null;
+        const { createMessengerbotRouter } = loadWithMocks(
+            path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+            buildRouterMocks({
+                '../modules/appFirebase': { getUserRecords: async () => records },
+                '../modules/userMapping': {
+                    getMapping: async () => ({ googleUid: 'app-user-1' }),
+                    getDisplayName: (user) => user.displayName
+                },
+                '../modules/statsHelpers': {
+                    ...require('../modules/statsHelpers'),
+                    getKstDateStr: () => '2026-12-03'
+                }
+            })
+        );
+        const router = createMessengerbotRouter({
+            getChatSession() {
+                return {
+                    async sendMessage(prompt) {
+                        capturedPrompt = prompt;
+                        return { response: { text: () => 'AI' } };
+                    }
+                };
+            }
+        });
+        await postJsonToRouter(router, { room: 'open-chat', msg: '잘하고 있나요?', sender: '김해빛' });
+        return capturedPrompt;
+    }
+
+    const lunch = { diet: { lunchUrl: 'https://example.com/l.jpg' }, awardedPoints: { diet: true } };
+
+    const recent = await promptFor([
+        { date: '2026-11-20', ...lunch },
+        { date: '2026-12-02', ...lunch },
+        { date: '2026-12-03', ...lunch }
+    ]);
+    assert.match(recent, /최근 3일 기록: 식단 2일 \/ 운동 0일 \/ 마음 0일/);
+
+    const stale = await promptFor([
+        { date: '2026-11-10', ...lunch },
+        { date: '2026-11-20', ...lunch },
+        { date: '2026-11-28', ...lunch }
+    ]);
+    assert.match(stale, /최근 3일 기록 없음\(마지막 기록 5일 전\)/);
+    assert.doesNotMatch(stale, /식단 \d일/);
 });
 
 test('messengerbot share command replies with the app share-card link only', async () => {

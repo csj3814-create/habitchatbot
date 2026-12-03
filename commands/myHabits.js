@@ -22,13 +22,16 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    getKstDateStr,
+    recordsInLastDays,
+    countDays,
     progressBar,
     resolveStreak
 } = require('../modules/statsHelpers');
 
 const SHARED_ROOM_METRICS_HINT = '체중·혈당은 앱이나 해빛코치 1:1의 !내습관에서 볼 수 있어요.';
 
-async function handleMyHabits(user, { sharedRoom = false } = {}) {
+async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateStr() } = {}) {
     let displayName = getDisplayName(user);
     const mapping = await getMapping(user);
 
@@ -64,14 +67,15 @@ async function handleMyHabits(user, { sharedRoom = false } = {}) {
     } catch (error) {
         console.warn('[MyHabits] Could not load the profile for the streak:', error.message);
     }
-    const streak = resolveStreak(profile, records);
-    const recentRecords = records.slice(-7);
+    const streak = resolveStreak(profile, records, todayStr);
+    // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 최신 기록을 보인다.
+    const recentRecords = recordsInLastDays(records, 7, todayStr);
 
-    const dietDays = recentRecords.filter(hasDiet).length;
-    const exerciseDays = recentRecords.filter(hasExercise).length;
-    const sleepDays = recentRecords.filter(hasSleep).length;
-    const gratitudeDays = recentRecords.filter(hasGratitude).length;
-    const meditationDays = recentRecords.filter(hasMeditation).length;
+    const dietDays = countDays(recentRecords, hasDiet);
+    const exerciseDays = countDays(recentRecords, hasExercise);
+    const sleepDays = countDays(recentRecords, hasSleep);
+    const gratitudeDays = countDays(recentRecords, hasGratitude);
+    const meditationDays = countDays(recentRecords, hasMeditation);
 
     // 앱의 식단 칸은 시간이 아니라 순서다(첫 번째~여섯 번째 식사). 사진 수와 앱 식단 등급만 보인다.
     const dietPhotos = countDietPhotos(latest);
@@ -82,12 +86,16 @@ async function handleMyHabits(user, { sharedRoom = false } = {}) {
     if (latest.exercise?.strengthList?.length) exerciseParts.push(`근력 ${latest.exercise.strengthList.length}개`);
 
     let msg = `${displayName}님의 습관 현황\n──────────\n`;
-    msg += `식단: ${progressBar(dietDays)}\n`;
-    msg += `운동: ${progressBar(exerciseDays)}\n`;
-    msg += `수면: ${progressBar(sleepDays)}\n`;
-    msg += `감사: ${progressBar(gratitudeDays)}\n`;
-    if (meditationDays > 0) {
-        msg += `명상: ${progressBar(meditationDays)}\n`;
+    if (recentRecords.length === 0) {
+        msg += '최근 7일 기록이 없어요\n';
+    } else {
+        msg += `식단: ${progressBar(dietDays)}\n`;
+        msg += `운동: ${progressBar(exerciseDays)}\n`;
+        msg += `수면: ${progressBar(sleepDays)}\n`;
+        msg += `감사: ${progressBar(gratitudeDays)}\n`;
+        if (meditationDays > 0) {
+            msg += `명상: ${progressBar(meditationDays)}\n`;
+        }
     }
 
     msg += `──────────\n`;
@@ -132,17 +140,20 @@ async function handleMyHabits(user, { sharedRoom = false } = {}) {
         msg += `지표: ${metrics.join(' | ')}\n`;
     }
 
-    const weakestArea = [
-        { label: '식단', count: dietDays },
-        { label: '운동', count: exerciseDays },
-        { label: '수면', count: sleepDays },
-        { label: '감사', count: gratitudeDays }
-    ].reduce((min, item) => item.count < min.count ? item : min);
+    // 최근 7일이 비어 있으면 모든 분야가 0이라 한 분야를 집어 말하지 않는다.
+    if (recentRecords.length > 0) {
+        const weakestArea = [
+            { label: '식단', count: dietDays },
+            { label: '운동', count: exerciseDays },
+            { label: '수면', count: sleepDays },
+            { label: '감사', count: gratitudeDays }
+        ].reduce((min, item) => item.count < min.count ? item : min);
 
-    if (weakestArea.count < 4) {
-        msg += `\n이번 주에는 ${weakestArea.label} 쪽을 조금 더 챙기면 좋아요.`;
-    } else {
-        msg += `\n전반적으로 고르게 잘 챙기고 있어요.`;
+        if (weakestArea.count < 4) {
+            msg += `\n최근 7일은 ${weakestArea.label} 쪽을 조금 더 챙기면 좋아요.`;
+        } else {
+            msg += `\n전반적으로 고르게 잘 챙기고 있어요.`;
+        }
     }
 
     if (streak >= 7) {

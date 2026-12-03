@@ -18,11 +18,24 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    getKstDateStr,
+    recordsInLastDays,
+    countDays,
     progressBar
 } = require('../modules/statsHelpers');
 
+const NO_RECENT_RECORDS = '최근 7일 기록이 없어요';
+
 function notRegistered(user) {
     return buildUnlinkedMessage(user);
+}
+
+/**
+ * 막대는 최근 7일(달력)만 센다. 7건을 7일로 세면 한 달에 7번 기록한 회원도 7/7일이 된다.
+ * 문서는 날짜마다 하나라 7건이면 최근 7일이 다 들어온다.
+ */
+function recentBar(recent, days) {
+    return recent.length === 0 ? NO_RECENT_RECORDS : progressBar(days);
 }
 
 async function getAiCoaching(getChatSession, sessionKey, prompt) {
@@ -36,7 +49,7 @@ async function getAiCoaching(getChatSession, sessionKey, prompt) {
     }
 }
 
-async function handleDiet(user, getChatSession = null) {
+async function handleDiet(user, getChatSession = null, { todayStr = getKstDateStr() } = {}) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -52,14 +65,15 @@ async function handleDiet(user, getChatSession = null) {
         return `${displayName}님은 아직 식단 기록이 없어요.\n해빛스쿨 앱에서 식단을 기록한 뒤 다시 확인해 보세요.`;
     }
 
-    const dietDays = records.filter(hasDiet).length;
+    const recent = recordsInLastDays(records, 7, todayStr);
+    const dietDays = countDays(recent, hasDiet);
     const latest = [...records].reverse().find(record => record.diet) || records[records.length - 1];
     const photos = countDietPhotos(latest);
     const day = summarizeDayDiet(latest);
-    const week = summarizePeriodDiet(records);
+    const week = summarizePeriodDiet(recent);
 
     let msg = `${displayName}님의 식단 현황\n────────\n`;
-    msg += `기록: ${progressBar(dietDays)}\n`;
+    msg += `기록: ${recentBar(recent, dietDays)}\n`;
     msg += `마지막 기록: ${latest.date}\n`;
     msg += `식사 사진: ${photos > 0 ? `${photos}장` : '없음'}\n`;
     // 앱 식단 분석의 등급(체크 5개, S~F). 분석하지 않은 사진만 있으면 등급 줄을 내지 않는다.
@@ -96,7 +110,7 @@ async function handleDiet(user, getChatSession = null) {
     return msg;
 }
 
-async function handleExercise(user, getChatSession = null) {
+async function handleExercise(user, getChatSession = null, { todayStr = getKstDateStr() } = {}) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -112,11 +126,12 @@ async function handleExercise(user, getChatSession = null) {
         return `${displayName}님은 아직 운동 기록이 없어요.\n해빛스쿨 앱에서 운동을 기록한 뒤 다시 확인해 보세요.`;
     }
 
-    const exerciseDays = records.filter(hasExercise).length;
+    const recent = recordsInLastDays(records, 7, todayStr);
+    const exerciseDays = countDays(recent, hasExercise);
     const latest = [...records].reverse().find(record => record.exercise);
 
     let msg = `${displayName}님의 운동 현황\n────────\n`;
-    msg += `기록: ${progressBar(exerciseDays)}\n`;
+    msg += `기록: ${recentBar(recent, exerciseDays)}\n`;
 
     if (latest?.exercise) {
         msg += `마지막 기록: ${latest.date}\n`;
@@ -156,7 +171,7 @@ async function handleExercise(user, getChatSession = null) {
     return msg;
 }
 
-async function handleMind(user, getChatSession = null) {
+async function handleMind(user, getChatSession = null, { todayStr = getKstDateStr() } = {}) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -172,16 +187,21 @@ async function handleMind(user, getChatSession = null) {
         return `${displayName}님은 아직 마음 기록이 없어요.\n해빛스쿨 앱에서 수면이나 감사 기록을 남긴 뒤 다시 확인해 보세요.`;
     }
 
-    const sleepDays = records.filter(hasSleep).length;
-    const gratitudeDays = records.filter(hasGratitude).length;
-    const meditationDays = records.filter(hasMeditation).length;
+    const recent = recordsInLastDays(records, 7, todayStr);
+    const sleepDays = countDays(recent, hasSleep);
+    const gratitudeDays = countDays(recent, hasGratitude);
+    const meditationDays = countDays(recent, hasMeditation);
     const latest = records[records.length - 1];
 
     let msg = `${displayName}님의 마음 현황\n────────\n`;
-    msg += `수면: ${progressBar(sleepDays)}\n`;
-    msg += `감사: ${progressBar(gratitudeDays)}\n`;
-    if (meditationDays > 0) {
-        msg += `명상: ${progressBar(meditationDays)}\n`;
+    if (recent.length === 0) {
+        msg += `${NO_RECENT_RECORDS}\n`;
+    } else {
+        msg += `수면: ${progressBar(sleepDays)}\n`;
+        msg += `감사: ${progressBar(gratitudeDays)}\n`;
+        if (meditationDays > 0) {
+            msg += `명상: ${progressBar(meditationDays)}\n`;
+        }
     }
 
     if (latest.sleepAndMind) {
