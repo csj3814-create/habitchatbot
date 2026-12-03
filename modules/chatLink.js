@@ -70,9 +70,13 @@ async function linkByCode({ user, code, linkSource = 'unknown' }) {
     // Does this app account already sit under a different nickname? If so the
     // member most likely renamed themselves. The code proved they own the
     // account, so moving the link is correct — but record where it came from
-    // instead of leaving a second, stale mapping behind.
+    // instead of leaving a second, stale mapping behind. Only a key on this same
+    // platform (or an old platform-less nickname key) can be a rename: the
+    // member's Kakao 1:1 link is a separate link and must stay.
+    const platform = user?.platform || 'legacy';
+    const isOtherPlatform = (mapping) => Boolean(mapping?.platform) && mapping.platform !== 'legacy' && mapping.platform !== platform;
     const priorMappings = await findMappingsByGoogleUid(appUser.uid);
-    const staleMappings = priorMappings.filter((entry) => entry.key !== targetKey);
+    const staleMappings = priorMappings.filter((entry) => entry.key !== targetKey && !isOtherPlatform(entry.mapping));
     const previousIdentityKey = staleMappings.length > 0 ? staleMappings[0].key : null;
 
     await registerUser(user, appUser.email || '이메일 정보 없음', appUser.uid, {

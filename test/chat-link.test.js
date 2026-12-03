@@ -207,3 +207,32 @@ test('buildUnlinkedMessage does not claim the link broke', async () => {
     // not assert that a link previously existed.
     assert.doesNotMatch(message, /연결이 풀렸어요/);
 });
+
+test('linking in the group room keeps the member\'s Kakao 1:1 link', async () => {
+    // 운영에서 그룹방 코드 연결이 카카오 1:1 연결을 지운 일이 있었다(previousIdentityKey 가 kakao:).
+    const { chatLink, calls } = loadChatLink({
+        codeVerdict: { ok: true, user: { uid: 'uid-1', email: 'a@b.com' } },
+        mappingsByUid: [
+            { key: 'kakao:botUserKey-1', mapping: { googleUid: 'uid-1', platform: 'kakao' } },
+            { key: 'messengerbot:옛닉네임', mapping: { googleUid: 'uid-1', platform: 'messengerbot', linkedDisplayName: '옛닉네임' } },
+            { key: '옛키닉네임', mapping: { googleUid: 'uid-1', platform: 'legacy' } }
+        ]
+    });
+
+    const result = await chatLink.linkByCode({ user: makeUser('새닉네임'), code: 'ABCD1234' });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.reason, 'ok_moved');
+    assert.equal(calls.registered[0].options.previousIdentityKey, 'messengerbot:옛닉네임');
+    assert.deepEqual(calls.removedKeys, ['messengerbot:옛닉네임', '옛키닉네임']);
+
+    // 카카오 연결만 있던 회원이 그룹방에서 처음 연결하면 옮긴 것이 아니다.
+    const kakaoOnly = loadChatLink({
+        codeVerdict: { ok: true, user: { uid: 'uid-1', email: 'a@b.com' } },
+        mappingsByUid: [{ key: 'kakao:botUserKey-1', mapping: { googleUid: 'uid-1', platform: 'kakao' } }]
+    });
+    const fresh = await kakaoOnly.chatLink.linkByCode({ user: makeUser('민수'), code: 'ABCD1234' });
+    assert.equal(fresh.reason, 'ok');
+    assert.equal(kakaoOnly.calls.registered[0].options.previousIdentityKey, undefined);
+    assert.deepEqual(kakaoOnly.calls.removedKeys, []);
+});
