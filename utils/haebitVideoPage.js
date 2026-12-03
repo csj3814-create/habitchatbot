@@ -313,6 +313,9 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
         const retry = document.getElementById('retry');
         const waitCopy = document.getElementById('waitCopy');
         let timer = null;
+        // 상태 요청은 한 번에 하나만 보낸다. 다음 확인은 앞 응답을 받은 뒤에 잡는다.
+        // (Firestore 가 느릴 때 요청이 겹쳐 「완성」이 여러 번 그려지며 영상을 다시 받지 않게)
+        let inFlight = false;
         // 영상 요청이 실패한 횟수. 상태 API 는 완성이라는데 브라우저가 계속 못 여는 영상이면 다시 묻기를 멈춘다.
         let videoFailures = 0;
         const pageNote = '채팅 명령에서 영상 만들기를 시작했어요. 이 페이지는 진행 상황과 다운로드만 보여줘요.';
@@ -333,6 +336,11 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
             download.href = '#';
         }
 
+        function stopPolling() {
+            clearTimeout(timer);
+            timer = null;
+        }
+
         function paint(job) {
             const value = Math.max(0, Math.min(100, Number(job.progress) || 0));
             percent.textContent = Math.round(value) + '%';
@@ -344,21 +352,27 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
             }
 
             if (job.status === 'ready') {
-                clearInterval(timer);
+                stopPolling();
                 percent.textContent = '완성';
                 barFill.style.width = '100%';
                 placeholder.style.display = 'none';
                 video.style.display = 'block';
-                video.src = videoUrl;
+                if (video.getAttribute('src') !== videoUrl) {
+                    video.src = videoUrl;
+                }
                 download.href = videoUrl;
                 download.setAttribute('download', 'haebit-2days.mp4');
                 actions.style.display = 'grid';
                 waitCopy.textContent = '재생하거나 기기에 저장할 수 있어요.';
             } else if (job.status === 'idle' || job.status === 'error') {
-                clearInterval(timer);
+                stopPolling();
                 resetPlayer();
                 retry.style.display = 'grid';
                 waitCopy.textContent = job.status === 'idle' ? pageNote : '잠시 후 다시 시도해 주세요.';
+            } else {
+                // 아직 만드는 중이면 다음 확인을 잡는다. 「다시 확인」으로 들어와도 여기서 이어진다.
+                stopPolling();
+                timer = setTimeout(checkStatus, 1200);
             }
         }
 
@@ -378,9 +392,21 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
         }
 
         function showError() {
-            clearInterval(timer);
+            stopPolling();
             statusText.textContent = '영상 상태를 확인하지 못했어요.';
             retry.style.display = 'grid';
+        }
+
+        async function checkStatus() {
+            if (inFlight) return;
+            inFlight = true;
+            try {
+                await readStatus();
+            } catch (error) {
+                showError();
+            } finally {
+                inFlight = false;
+            }
         }
 
         // 영상이 열리지 않으면(지워졌거나 공개가 닫힘) 상태를 다시 물어 안내를 바꾼다.
@@ -395,15 +421,14 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
                 statusText.textContent = '영상을 불러오지 못했어요. 잠시 후 다시 확인해 주세요.';
                 return;
             }
-            readStatus().catch(showError);
+            checkStatus();
         });
 
         retry.addEventListener('click', () => {
             videoFailures = 0;
-            readStatus().catch(showError);
+            checkStatus();
         });
-        readStatus().catch(showError);
-        timer = setInterval(() => readStatus().catch(showError), 1200);
+        checkStatus();
     </script>
 </body>
 </html>`;

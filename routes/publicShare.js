@@ -49,6 +49,37 @@ function readShareCode(req) {
     return String(req.params.token || req.params.shareCode || '').trim();
 }
 
+// 완성 영상의 공개 확인(토큰·기록 2건·프로필·보관 읽기)을 같은 영상에 대해 몇 초에 한 번만 한다.
+// 상태 API 는 IP 당 분당 180회까지 받으므로, 이게 없으면 요청 수만큼 Firestore 를 읽는다.
+// 동시에 들어온 확인은 하나를 나눠 쓰고, 「내줄 수 있다」만 잠깐 기억한다. 못 내주는 결과는 작업을 지우므로
+// 다음 확인이 읽기 없이 끝나고, 오류는 기억하지 않는다. 숨긴 뒤 최대 이 시간까지는 영상이 나갈 수 있다.
+const VISIBILITY_CHECK_TTL_MS = 5 * 1000;
+
+function createServableCheck(deps, { ttlMs = VISIBILITY_CHECK_TTL_MS, now = Date.now } = {}) {
+    const recent = new Map();
+    return function checkServable(shareCode) {
+        const at = now();
+        const cached = recent.get(shareCode);
+        if (cached && at - cached.at < ttlMs) {
+            return cached.promise;
+        }
+        for (const [code, entry] of recent) {
+            if (at - entry.at >= ttlMs) recent.delete(code);
+        }
+
+        const entry = {
+            at,
+            promise: Promise.resolve().then(() => deps.getServableHaebitVideo(shareCode, deps.getHaebitVideoPayload))
+        };
+        recent.set(shareCode, entry);
+        const forget = () => {
+            if (recent.get(shareCode) === entry) recent.delete(shareCode);
+        };
+        entry.promise.then((video) => { if (!video) forget(); }, forget);
+        return entry.promise;
+    };
+}
+
 function createPublicShareRouter(overrides = {}) {
     const deps = {
         ...require('../modules/appFirebase'),
@@ -58,6 +89,7 @@ function createPublicShareRouter(overrides = {}) {
         ...overrides
     };
     const limiters = overrides.limiters || createDefaultLimiters();
+    const checkServable = createServableCheck(deps, overrides.visibilityCheck);
     const router = Router();
 
     async function handleHaebitSharePage(req, res, next) {
@@ -123,7 +155,7 @@ function createPublicShareRouter(overrides = {}) {
         if (deps.getHaebitVideoJobStatus(shareCode).status === 'ready') {
             // 「완성」을 알리기 전에 지금도 내줄 수 있는지 본다. 안 되면 작업이 지워져 idle 로 답한다.
             try {
-                await deps.getServableHaebitVideo(shareCode, deps.getHaebitVideoPayload);
+                await checkServable(shareCode);
             } catch (error) {
                 console.error('[HaebitVideo] visibility check failed:', error.message);
                 return res.status(200).json({ status: 'error', progress: 0, message: '잠시 후 다시 확인해 주세요.' });
@@ -140,7 +172,7 @@ function createPublicShareRouter(overrides = {}) {
 
         let video;
         try {
-            video = await deps.getServableHaebitVideo(shareCode, deps.getHaebitVideoPayload);
+            video = await checkServable(shareCode);
         } catch (error) {
             console.error('[HaebitVideo] visibility check failed:', error.message);
             return res.status(503).send('try-again-later');

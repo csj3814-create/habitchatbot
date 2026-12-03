@@ -28,6 +28,7 @@ function runPageScript(statuses) {
     const script = html.slice(html.lastIndexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
 
     const elements = new Map();
+    let srcSets = 0;
     function element(id) {
         if (!elements.has(id)) {
             const attributes = new Map();
@@ -38,7 +39,7 @@ function runPageScript(statuses) {
                 textContent: '',
                 href: '',
                 get src() { return attributes.get('src') || ''; },
-                set src(value) { attributes.set('src', String(value)); },
+                set src(value) { srcSets += 1; attributes.set('src', String(value)); },
                 getAttribute: (name) => (attributes.has(name) ? attributes.get(name) : null),
                 setAttribute: (name, value) => attributes.set(name, String(value)),
                 removeAttribute: (name) => attributes.delete(name),
@@ -51,24 +52,55 @@ function runPageScript(statuses) {
         return elements.get(id);
     }
 
+    // 응답 하나가 { fail: true } 면 HTTP 오류, { hold: true } 면 release() 할 때까지 응답이 오지 않는다.
     const queue = [...statuses];
     let fetchCount = 0;
+    let held = null;
+    // 가짜 시계: 걸린 타이머를 기록하고 tick() 으로 실행한다.
+    let pending = null;
+    let nextTimerId = 1;
     const context = {
         document: { getElementById: element },
         fetch: async () => {
             fetchCount += 1;
             const job = queue.length > 1 ? queue.shift() : queue[0];
+            if (job.hold) {
+                await new Promise((resolve) => { held = resolve; });
+                return { ok: true, json: async () => job.then };
+            }
+            if (job.fail) return { ok: false, json: async () => ({}) };
             return { ok: true, json: async () => job };
         },
-        setInterval: () => 1,
-        clearInterval: () => {},
+        setTimeout: (callback, ms) => {
+            pending = { id: nextTimerId++, callback, ms };
+            return pending.id;
+        },
+        clearTimeout: (id) => {
+            if (pending && pending.id === id) pending = null;
+        },
         Number,
         Math,
         Error,
         encodeURIComponent
     };
     vm.runInNewContext(script, context);
-    return { element, fetches: () => fetchCount };
+    return {
+        element,
+        fetches: () => fetchCount,
+        srcSets: () => srcSets,
+        pendingTimer: () => pending,
+        async tick() {
+            const due = pending;
+            assert.ok(due, 'a status check should be scheduled');
+            pending = null;
+            due.callback();
+            await flush();
+        },
+        async release() {
+            held();
+            await flush();
+        }
+    };
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -133,4 +165,90 @@ test('an error status also clears a player that was showing', async () => {
     assert.equal(page.element('video').getAttribute('src'), null);
     assert.equal(page.element('actions').style.display, 'none');
     assert.equal(page.element('status').textContent, '잠시 후 다시 확인해 주세요.');
+});
+
+test('polling waits for each answer and stops at every final state', async () => {
+    const page = runPageScript([
+        { status: 'processing', progress: 20 },
+        { status: 'processing', progress: 60 },
+        { status: 'ready', progress: 100 }
+    ]);
+    await flush();
+    assert.equal(page.fetches(), 1);
+    assert.equal(page.pendingTimer().ms, 1200);
+    await page.tick();
+    assert.equal(page.element('percent').textContent, '60%');
+    await page.tick();
+    assert.equal(page.fetches(), 3);
+    assert.equal(page.pendingTimer(), null, 'no more checks after ready');
+    assert.equal(page.element('video').getAttribute('src'), '/v/abc123XY.mp4');
+
+    for (const final of [{ status: 'idle', progress: 0 }, { status: 'error', progress: 0, message: '실패' }]) {
+        const other = runPageScript([{ status: 'processing', progress: 20 }, final]);
+        await flush();
+        await other.tick();
+        assert.equal(other.pendingTimer(), null, `no more checks after ${final.status}`);
+        assert.equal(other.element('retry').style.display, 'grid');
+    }
+});
+
+test('a slow status answer does not start a second check or reload the video', async () => {
+    const page = runPageScript([{ hold: true, then: { status: 'ready', progress: 100 } }]);
+    await flush();
+    // 응답을 기다리는 동안에는 다음 확인을 잡지 않고, 다시 확인을 눌러도 겹쳐 보내지 않는다.
+    assert.equal(page.pendingTimer(), null);
+    page.element('retry').dispatch('click');
+    await flush();
+    assert.equal(page.fetches(), 1);
+
+    await page.release();
+    assert.equal(page.srcSets(), 1);
+    assert.equal(page.element('video').getAttribute('src'), '/v/abc123XY.mp4');
+});
+
+test('tapping retry after a failed check resumes polling until the video is ready', async () => {
+    const page = runPageScript([
+        { status: 'processing', progress: 20 },
+        { fail: true },
+        { status: 'processing', progress: 60 },
+        { status: 'ready', progress: 100 }
+    ]);
+    await flush();
+    await page.tick();
+    assert.equal(page.element('status').textContent, '영상 상태를 확인하지 못했어요.');
+    assert.equal(page.pendingTimer(), null);
+
+    // 예전에는 여기서 한 번만 묻고 60% 에서 멈췄다.
+    page.element('retry').dispatch('click');
+    await flush();
+    assert.equal(page.element('percent').textContent, '60%');
+    assert.equal(page.element('retry').style.display, 'none');
+    await page.tick();
+    assert.equal(page.element('video').getAttribute('src'), '/v/abc123XY.mp4');
+});
+
+test('an idle answer clears a showing player even without a video error', async () => {
+    const page = runPageScript([
+        { status: 'ready', progress: 100 },
+        { status: 'idle', progress: 0 }
+    ]);
+    await flush();
+    assert.equal(page.element('actions').style.display, 'grid');
+
+    page.element('retry').dispatch('click');
+    await flush();
+    assert.equal(page.element('video').getAttribute('src'), null);
+    assert.equal(page.element('video').style.display, 'none');
+    assert.equal(page.element('actions').style.display, 'none');
+    assert.equal(page.element('placeholder').style.display, '');
+    assert.match(page.element('status').textContent, /!하루영상 을 다시 입력/);
+});
+
+test('a second ready answer does not restart a playing video', async () => {
+    const page = runPageScript([{ status: 'ready', progress: 100 }]);
+    await flush();
+    page.element('retry').dispatch('click');
+    await flush();
+    assert.equal(page.fetches(), 2);
+    assert.equal(page.srcSets(), 1);
 });

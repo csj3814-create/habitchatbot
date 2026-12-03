@@ -109,6 +109,8 @@ test('the status API re-checks a finished video before calling it ready', async 
 test('the mp4 is served only while it still matches what is public', async (t) => {
     let result = Buffer.from('fake-mp4-bytes');
     const app = await serve({
+        // 매번 새로 확인한다(기억하는 시간은 아래 테스트에서 따로 본다).
+        visibilityCheck: { ttlMs: 0 },
         getHaebitVideoPayload: async () => ({}),
         getServableHaebitVideo: async () => {
             if (result instanceof Error) throw result;
@@ -147,4 +149,49 @@ test('the start endpoint never starts a render from the web', async (t) => {
     const page = await app.get(`/video/${CODE}`);
     assert.equal(page.status, 200);
     assert.equal(page.headers.get('cache-control'), 'no-store');
+});
+
+test('one visibility check serves the status API and the mp4 for a few seconds', async (t) => {
+    let clock = 0;
+    let checks = 0;
+    let result = Buffer.from('mp4');
+    let release = null;
+    const app = await serve({
+        visibilityCheck: { ttlMs: 5000, now: () => clock },
+        getHaebitVideoPayload: async () => ({}),
+        getHaebitVideoJobStatus: () => ({ status: 'ready', progress: 100 }),
+        getServableHaebitVideo: async () => {
+            checks += 1;
+            if (release) await new Promise((resolve) => { const go = release; release = null; go(resolve); });
+            if (result instanceof Error) throw result;
+            return result;
+        }
+    });
+    t.after(app.close);
+
+    // 동시에 온 확인은 하나를 나눠 쓴다.
+    release = (resolve) => setTimeout(resolve, 30);
+    const [first, second] = await Promise.all([app.get(`/video/${CODE}/status`), app.get(`/video/${CODE}/status`)]);
+    assert.equal((await first.json()).status, 'ready');
+    assert.equal((await second.json()).status, 'ready');
+    assert.equal(checks, 1);
+
+    // 몇 초 안에는 영상 요청도 같은 결과를 쓴다.
+    clock = 4999;
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 200);
+    assert.equal(checks, 1);
+
+    // 시간이 지나면 다시 확인한다. 회원이 숨겼으면 그때부터 닫힌다.
+    clock = 5000;
+    result = null;
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 302);
+    assert.equal(checks, 2);
+    // 못 내준다는 결과와 오류는 기억하지 않는다.
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 302);
+    assert.equal(checks, 3);
+    result = new Error('firestore down');
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 503);
+    result = Buffer.from('mp4');
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 200);
+    assert.equal(checks, 5);
 });
