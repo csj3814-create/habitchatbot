@@ -16,7 +16,8 @@ const { createKakaoRouter } = require('./routes/kakao');
 const { createMessengerbotRouter } = require('./routes/messengerbot');
 const {
     initAppFirebase,
-    getHaebitSharePagePayload
+    getHaebitSharePagePayload,
+    getHaebitVideoPayload
 } = require('./modules/appFirebase');
 const {
     getChatbotConnectToken,
@@ -25,7 +26,7 @@ const {
 const { renderHaebitSharePage } = require('./utils/haebitSharePage');
 const {
     getHaebitVideoJobStatus,
-    getCompletedHaebitVideo
+    getServableHaebitVideo
 } = require('./utils/haebitVideoRenderer');
 const { renderHaebitVideoProgressPage } = require('./utils/haebitVideoPage');
 
@@ -176,7 +177,8 @@ async function handleHaebitSharePage(req, res, next) {
         }
 
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        // 회원이 숨기거나 보관에 들어가면 바로 닫혀야 하므로 어디에도 캐시하지 않는다.
+        res.setHeader('Cache-Control', 'private, no-store');
         return res.status(200).send(renderHaebitSharePage(payload));
     } catch (error) {
         console.error('[HaebitShare] render error:', error);
@@ -229,13 +231,20 @@ app.get('/video/:shareCode/status', videoStatusLimiter, (req, res) => {
     return res.status(200).json(getHaebitVideoJobStatus(shareCode));
 });
 
-app.get('/v/:shareCode.mp4', publicShareLimiter, (req, res) => {
+app.get('/v/:shareCode.mp4', publicShareLimiter, async (req, res) => {
     const shareCode = String(req.params.shareCode || '').trim();
     if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
         return res.status(404).send('not-found');
     }
 
-    const video = getCompletedHaebitVideo(shareCode);
+    let video;
+    try {
+        video = await getServableHaebitVideo(shareCode, getHaebitVideoPayload);
+    } catch (error) {
+        console.error('[HaebitVideo] visibility check failed:', error.message);
+        return res.status(503).send('try-again-later');
+    }
+
     if (!video) {
         return res.redirect(302, `/video/${encodeURIComponent(shareCode)}`);
     }
@@ -243,7 +252,7 @@ app.get('/v/:shareCode.mp4', publicShareLimiter, (req, res) => {
     res.setHeader('Content-Type', 'video/mp4');
     res.setHeader('Content-Length', video.length);
     res.setHeader('Content-Disposition', 'inline; filename="haebit-2days.mp4"');
-    res.setHeader('Cache-Control', 'public, max-age=1800');
+    res.setHeader('Cache-Control', 'private, max-age=300');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(video);
 });

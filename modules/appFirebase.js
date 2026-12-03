@@ -136,6 +136,31 @@ function normalizeShareSettings(raw) {
     return normalized;
 }
 
+/**
+ * 회원 단위 공개 설정을 그날 기록의 설정보다 먼저 쓴다 — 앱 v607(2026-11-18)과 같은 규칙
+ * (habitschool functions/gallery-posts.js resolveEffectiveShareSettings 를 그대로 옮김).
+ * 회원이 설정을 바꿔도 지난 daily_logs.shareSettings 는 그대로 남으므로, 기록 설정만 보면
+ * 나중에 숨긴 이름·사진·감사일기가 공개 링크로 보인다.
+ * 다만 식단·운동·마음을 모두 숨긴 기록은 갤러리에서 「공유 취소」한 글이라 그 선택을 지킨다.
+ */
+function resolveEffectiveShareSettings(logSettings, accountSettings) {
+    if (!accountSettings || typeof accountSettings !== 'object') return logSettings;
+    const log = normalizeShareSettings(logSettings);
+    if (log.hideDiet && log.hideExercise && log.hideMind) return logSettings;
+    const base = logSettings && typeof logSettings === 'object' ? { ...logSettings } : {};
+    for (const key of Object.keys(DEFAULT_SHARE_SETTINGS)) base[key] = accountSettings[key] === true;
+    return base;
+}
+
+/** 기록에 유효 공개 설정을 얹는다. 아래 빌더들은 record.shareSettings 만 보므로 진입점에서 한 번만 부른다. */
+function withEffectiveShareSettings(record, userProfile) {
+    if (!record) return record;
+    return {
+        ...record,
+        shareSettings: resolveEffectiveShareSettings(record.shareSettings, userProfile?.settings?.shareSettings)
+    };
+}
+
 function formatShareDate(dateStr) {
     if (!dateStr) {
         return '';
@@ -499,6 +524,11 @@ function isShareableRecord(log, settings = normalizeShareSettings(log?.shareSett
         return false;
     }
 
+    // 세 분야를 모두 숨긴 기록은 공유를 취소한 것이다. 포인트만 남은 페이지를 열지 않는다.
+    if (settings.hideDiet && settings.hideExercise && settings.hideMind) {
+        return false;
+    }
+
     if (extractShareMedia(log, settings).length > 0) {
         return true;
     }
@@ -612,6 +642,20 @@ async function getHeldAccountUids(db, now = Date.now()) {
         console.warn('[AppFirebase] Could not load held accounts:', error.message);
         return new Set();
     }
+}
+
+/**
+ * 공개 링크(!해빛기록 페이지·!하루영상)용 보관 확인: account_holds/{uid} 문서 하나만 읽는다.
+ *
+ * 방 집계(getHeldAccountUids)와 달리 못 읽으면 오류를 그대로 던지고 캐시하지 않는다.
+ * 여기서 틀리면 보관 중인 회원의 사진과 감사일기가 로그인 없이 보인다.
+ * 앱 DB 연결이 없으면 기록도 읽지 못해 아무것도 보이지 않으므로 false 로 둔다.
+ */
+async function isAccountHeld(googleUid) {
+    const db = initAppFirebase();
+    if (!db) return false;
+    const snapshot = await db.collection('account_holds').doc(googleUid).get();
+    return snapshot.exists === true;
 }
 
 /** 방에 보여 줄 집계용 기록. 보관 중인 회원의 기록은 뺀다. */
@@ -1041,16 +1085,23 @@ async function getLatestShareableRecord(googleUid, days = 14) {
     }
 
     try {
-        const snapshot = await db.collection('daily_logs')
-            .where('userId', '==', googleUid)
-            .orderBy('date', 'desc')
-            .limit(days)
-            .get();
+        const [snapshot, userProfile, held] = await Promise.all([
+            db.collection('daily_logs')
+                .where('userId', '==', googleUid)
+                .orderBy('date', 'desc')
+                .limit(days)
+                .get(),
+            getUserProfile(googleUid),
+            isAccountHeld(googleUid)
+        ]);
+
+        if (held) {
+            return null;
+        }
 
         for (const doc of snapshot.docs) {
-            const record = { id: doc.id, ...doc.data() };
-            const settings = normalizeShareSettings(record.shareSettings);
-            if (isShareableRecord(record, settings)) {
+            const record = withEffectiveShareSettings({ id: doc.id, ...doc.data() }, userProfile);
+            if (isShareableRecord(record)) {
                 return record;
             }
         }
@@ -1235,13 +1286,19 @@ async function getHaebitSharePagePayload(token) {
         return null;
     }
 
-    const [record, userProfile] = await Promise.all([
+    // 프로필이나 보관 확인을 못 읽으면 던진다(페이지는 500). 기록 설정만으로 되돌아가지 않는다.
+    const [rawRecord, userProfile, held] = await Promise.all([
         getUserRecordByDate(tokenData.googleUid, tokenData.recordDate),
-        getUserProfile(tokenData.googleUid)
+        getUserProfile(tokenData.googleUid),
+        isAccountHeld(tokenData.googleUid)
     ]);
 
-    const settings = normalizeShareSettings(record?.shareSettings);
-    if (!record || !isShareableRecord(record, settings)) {
+    if (held) {
+        return null;
+    }
+
+    const record = withEffectiveShareSettings(rawRecord, userProfile);
+    if (!record || !isShareableRecord(record)) {
         return null;
     }
 
@@ -1259,11 +1316,21 @@ async function getHaebitVideoPayload(token) {
     }
 
     const dates = getDateRangeEndingAt(tokenData.recordDate, HAEBIT_VIDEO_DAY_COUNT);
-    const [records, userProfile] = await Promise.all([
+    const [records, userProfile, held] = await Promise.all([
         Promise.all(dates.map((date) => getUserRecordByDate(tokenData.googleUid, date))),
-        getUserProfile(tokenData.googleUid)
+        getUserProfile(tokenData.googleUid),
+        isAccountHeld(tokenData.googleUid)
     ]);
-    const payload = buildHaebitVideoPayloadFromRecords(tokenData.googleUid, records, userProfile);
+
+    if (held) {
+        return null;
+    }
+
+    const payload = buildHaebitVideoPayloadFromRecords(
+        tokenData.googleUid,
+        records.map((record) => withEffectiveShareSettings(record, userProfile)),
+        userProfile
+    );
 
     if (!payload) {
         return null;
@@ -1299,6 +1366,10 @@ module.exports = {
     getHaebitSharePagePayload,
     getHaebitVideoPayload,
     normalizeShareSettings,
+    resolveEffectiveShareSettings,
+    withEffectiveShareSettings,
+    isShareableRecord,
+    isAccountHeld,
     getSharePoints,
     verifyAppUserIdToken
 };

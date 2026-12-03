@@ -1,4 +1,5 @@
 const { spawn } = require('node:child_process');
+const crypto = require('node:crypto');
 const { createWriteStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -944,6 +945,63 @@ function getCompletedHaebitVideo(shareCode) {
     return job?.status === 'ready' ? job.buffer : null;
 }
 
+/**
+ * 영상에 들어가는 공개 내용의 지문. 완성 영상은 30분 캐시되므로, 그 사이 회원이 분야를 숨기거나
+ * 보관(탈퇴 유예)에 들어가면 옛 사진과 감사일기가 계속 나간다. 내주기 전에 지금 내용과 비교한다.
+ */
+function fingerprintHaebitVideoPayload(payload) {
+    const source = JSON.stringify({
+        title: payload?.title || '',
+        pageTitle: payload?.pageTitle || '',
+        subtitle: payload?.subtitle || '',
+        date: payload?.date || '',
+        tags: Array.isArray(payload?.tags) ? payload.tags : [],
+        media: (Array.isArray(payload?.galleryMedia) ? payload.galleryMedia : []).map((item) => item?.url || ''),
+        gratitudeText: payload?.gratitudeText || '',
+        gratitude: (Array.isArray(payload?.gratitudeEntries) ? payload.gratitudeEntries : [])
+            .map((entry) => `${entry?.date || ''}|${entry?.text || ''}`)
+    });
+    return crypto.createHash('sha256').update(source).digest('hex');
+}
+
+function getCompletedHaebitVideoFingerprint(shareCode) {
+    const key = String(shareCode || '').trim();
+    pruneVideoJobs();
+    const job = videoJobs.get(key);
+    return job?.status === 'ready' ? job.fingerprint || null : null;
+}
+
+/** 완성·실패한 작업을 지운다. 만들고 있는 작업은 건드리지 않는다. */
+function discardHaebitVideoJob(shareCode) {
+    const key = String(shareCode || '').trim();
+    const job = videoJobs.get(key);
+    if (job && job.status !== 'processing') {
+        videoJobs.delete(key);
+    }
+}
+
+/**
+ * 완성 영상을 지금 내줘도 되는지 확인하고 버퍼를 돌려준다.
+ * loadPayload 는 보관 여부와 유효 공개 설정을 반영한 지금 내용(appFirebase getHaebitVideoPayload)이다.
+ * 공개할 게 없거나 렌더 때와 내용이 다르면 캐시를 지우고 null — 진행 페이지가 「!하루영상 을 다시
+ * 입력」 안내를 보여 준다. loadPayload 가 던지면 그대로 던진다(호출부가 오류로 답한다).
+ */
+async function getServableHaebitVideo(shareCode, loadPayload) {
+    const buffer = getCompletedHaebitVideo(shareCode);
+    if (!buffer) {
+        return null;
+    }
+
+    const fingerprint = getCompletedHaebitVideoFingerprint(shareCode);
+    const payload = await loadPayload(shareCode);
+    if (!payload || !fingerprint || fingerprintHaebitVideoPayload(payload) !== fingerprint) {
+        discardHaebitVideoJob(shareCode);
+        return null;
+    }
+
+    return buffer;
+}
+
 function startHaebitVideoJob(shareCode, payload, {
     renderVideo = renderHaebitVideo
 } = {}) {
@@ -964,6 +1022,7 @@ function startHaebitVideoJob(shareCode, payload, {
         updatedAt: new Date(now).toISOString(),
         expiresAt: now + VIDEO_CACHE_TTL_MS,
         buffer: null,
+        fingerprint: fingerprintHaebitVideoPayload(payload),
         promise: null
     };
     videoJobs.set(key, job);
@@ -1033,5 +1092,9 @@ module.exports = {
     renderCachedHaebitVideo,
     startHaebitVideoJob,
     getHaebitVideoJobStatus,
-    getCompletedHaebitVideo
+    getCompletedHaebitVideo,
+    getCompletedHaebitVideoFingerprint,
+    fingerprintHaebitVideoPayload,
+    discardHaebitVideoJob,
+    getServableHaebitVideo
 };
