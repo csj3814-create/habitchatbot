@@ -73,9 +73,12 @@ function summarizeLinks(mappings, window) {
         for (const platform of entry.platforms) byPlatform[platform] = (byPlatform[platform] || 0) + 1;
         const recent = entry.links.filter((link) => inWindow(link.ms, window)).sort((a, b) => a.ms - b.ms);
         if (recent.length === 0) continue;
-        // 기간 전 연결이 남아 있거나, 첫 키가 옛 대화명에서 옮겨 온 것이면 이미 연결된 회원이다.
-        const linkedBefore = entry.links.some((link) => !Number.isFinite(link.ms) || link.ms < window.fromMs);
-        if (linkedBefore || recent[0].moved) {
+        // 기간 전 연결이 남아 있거나, 옛 대화명에서 옮겨 온 키가 하나라도 있으면 이미 연결된 회원이다.
+        // 옮긴 키는 앞선 연결이 있었다는 뜻이고, 그 시각은 지워졌으니 기간 전으로 본다(기간 안에 처음 연결하고
+        // 바로 이름을 바꾼 회원은 재연결로 잡힌다. 드문 쪽으로 틀리게 둔다). 카카오 키가 남으면 옮긴 키가
+        // 첫 키가 아닐 수 있어 첫 키만 보면 안 된다.
+        const linkedBefore = entry.links.some((link) => !Number.isFinite(link.ms) || link.ms < window.fromMs || link.moved);
+        if (linkedBefore) {
             relinked += 1;
         } else {
             newBySource[recent[0].source] = (newBySource[recent[0].source] || 0) + 1;

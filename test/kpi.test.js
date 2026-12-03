@@ -42,6 +42,17 @@ test('links are counted per member, and a relink is not a new link', () => {
     assert.deepEqual(links.linkedUids.sort(), ['uid-held', 'uid-legacy', 'uid-new', 'uid-old', 'uid-quiet', 'uid-renamed']);
 });
 
+test('a moved key marks an existing member even when a Kakao key came first in the window', () => {
+    // 10월부터 그룹방 A 로 연결 → 12-01 카카오 1:1 연결 → 12-02 대화명을 바꿔 그룹방 B 로 다시 연결.
+    // A 는 지워지고 카카오 키는 남는다(7bb8cb9). 기간 안 첫 키는 카카오지만 B 가 옮긴 키다.
+    const links = summarizeLinks([
+        { googleUid: 'uid-1', platform: 'kakao', linkSource: 'kakao-code', linkedAt: '2026-12-01T03:00:00.000Z' },
+        { googleUid: 'uid-1', platform: 'messengerbot', linkSource: 'messengerbot-code', linkedAt: '2026-12-02T03:00:00.000Z', previousIdentityKey: 'messengerbot:A' }
+    ], WINDOW);
+    assert.deepEqual(links.newBySource, {});
+    assert.equal(links.relinked, 1);
+});
+
 test('a past baseline leaves out members linked after it', () => {
     // 12-04 에 돌리면 12-04 연결도 들어온다.
     const links = summarizeLinks(MAPPINGS, buildWindow('2026-12-04'));
