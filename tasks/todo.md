@@ -1049,7 +1049,7 @@ KST 01–07시에는 self-ping과 GitHub Actions keepalive가 둘 다 쉬기 때
   - 2026-12-04 기준(11-28~12-04): 연결 12명, 발급 근사 3·사용 0, 8/12명 기록, 기록일 비율 47.6%(40/84일).
 - [ ] Phase 1 후속(사용자 확인 필요)
   - [ ] main 병합·푸시(=Render 배포). 배포 뒤 `[Gemini] requested …, answered by …` 로그 줄과 Render `GEMINI_MODEL` 확인.
-  - [ ] 카카오 1:1 연결이 지워진 회원 1명 복구 여부. 운영 user_mappings 에 previousIdentityKey 가 `kakao:` 인 그룹방 키가 1건 있다(7bb8cb9 전 linkByCode 가 지움). 복구하려면 운영 RTDB 쓰기가 필요하다.
+  - [x] 카카오 1:1 연결이 지워진 회원 1명 복구 여부 → 하지 않기로(2026-12-04, 중요도 낮음). 운영 user_mappings 에 previousIdentityKey 가 `kakao:` 인 그룹방 키가 1건 있다(7bb8cb9 전 linkByCode 가 지움). 필요하면 회원이 카카오 1:1에서 !연결 로 다시 연결하면 된다.
   - [ ] 보관(탈퇴 유예) 회원이 그룹방에서 자기 명령(!내습관 등)을 쓸 때 account_holds 를 볼지 — 정책 결정(Phase 2).
   - [ ] `/v/:code.mp4` 가 Range 요청에 206 을 주지 않는다(예전부터). iOS Safari·카카오톡 인앱 브라우저에서 재생·저장되는지 실기기로 확인하고, 안 되면 Range 지원(Phase 2).
   - [ ] 방 출력 라벨이 카카오 매핑의 이름을 쓸 수 있는 구조(카카오는 지금 「사용자」만 보내 실제 노출은 없음). 방 라벨은 그룹방 매핑을 먼저 쓰도록 다듬기(Phase 2, 낮음).
