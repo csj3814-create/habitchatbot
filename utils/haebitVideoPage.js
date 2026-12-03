@@ -313,10 +313,25 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
         const retry = document.getElementById('retry');
         const waitCopy = document.getElementById('waitCopy');
         let timer = null;
+        // 영상 요청이 실패한 횟수. 상태 API 는 완성이라는데 브라우저가 계속 못 여는 영상이면 다시 묻기를 멈춘다.
+        let videoFailures = 0;
+        const pageNote = '채팅 명령에서 영상 만들기를 시작했어요. 이 페이지는 진행 상황과 다운로드만 보여줘요.';
 
         statusText.textContent = '영상 상태를 확인하고 있어요.';
-        waitCopy.textContent = '채팅 명령에서 영상 만들기를 시작했어요. 이 페이지는 진행 상황과 다운로드만 보여줘요.';
+        waitCopy.textContent = pageNote;
         retry.textContent = '상태 다시 확인';
+
+        // 완성 뒤에 회원이 기록을 숨기거나 영상이 지워지면 플레이어를 걷어 내고 안내로 돌아간다.
+        function resetPlayer() {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+            video.style.display = 'none';
+            placeholder.style.display = '';
+            actions.style.display = 'none';
+            download.removeAttribute('download');
+            download.href = '#';
+        }
 
         function paint(job) {
             const value = Math.max(0, Math.min(100, Number(job.progress) || 0));
@@ -339,10 +354,11 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
                 download.setAttribute('download', 'haebit-2days.mp4');
                 actions.style.display = 'grid';
                 waitCopy.textContent = '재생하거나 기기에 저장할 수 있어요.';
-            } else if (job.status === 'error') {
+            } else if (job.status === 'idle' || job.status === 'error') {
                 clearInterval(timer);
+                resetPlayer();
                 retry.style.display = 'grid';
-                waitCopy.textContent = '잠시 후 다시 시도해 주세요.';
+                waitCopy.textContent = job.status === 'idle' ? pageNote : '잠시 후 다시 시도해 주세요.';
             }
         }
 
@@ -356,8 +372,6 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
                     progress: 0,
                     message: '아직 서버에서 만들고 있는 영상이 없어요. 채팅방에서 !하루영상 을 다시 입력해 주세요.'
                 });
-                clearInterval(timer);
-                retry.style.display = 'grid';
                 return;
             }
             paint(job);
@@ -369,7 +383,25 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
             retry.style.display = 'grid';
         }
 
-        retry.addEventListener('click', () => readStatus().catch(showError));
+        // 영상이 열리지 않으면(지워졌거나 공개가 닫힘) 상태를 다시 물어 안내를 바꾼다.
+        video.addEventListener('error', () => {
+            if (!video.getAttribute('src')) return;
+            resetPlayer();
+            videoFailures += 1;
+            if (videoFailures > 1) {
+                percent.textContent = '0%';
+                barFill.style.width = '1%';
+                showError();
+                statusText.textContent = '영상을 불러오지 못했어요. 잠시 후 다시 확인해 주세요.';
+                return;
+            }
+            readStatus().catch(showError);
+        });
+
+        retry.addEventListener('click', () => {
+            videoFailures = 0;
+            readStatus().catch(showError);
+        });
         readStatus().catch(showError);
         timer = setInterval(() => readStatus().catch(showError), 1200);
     </script>

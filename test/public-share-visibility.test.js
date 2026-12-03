@@ -248,3 +248,49 @@ test('a finished video is served only while its content is still public', async 
     await assert.rejects(getServableHaebitVideo('vidFail1', async () => { throw new Error('UNAVAILABLE'); }));
     assert.equal(getHaebitVideoJobStatus('vidFail1').status, 'ready');
 });
+
+test('hiding the name, meals or mind later changes the video fingerprint, so the old video is dropped', async () => {
+    const { fingerprintHaebitVideoPayload } = require('../utils/haebitVideoRenderer');
+    const tokens = {
+        vidMemb01: { googleUid: UID, recordDate: '2026-12-02', createdAt: '2026-12-02T10:00:00.000Z' },
+        vidMemb02: { googleUid: UID, recordDate: '2026-12-02', createdAt: '2026-12-02T10:00:00.000Z' }
+    };
+    async function videoPayloadWith(memberSettings) {
+        const profile = { displayName: '김해빛', ...(memberSettings ? { settings: { shareSettings: memberSettings } } : {}) };
+        const { appFirebase, restore } = loadAppFirebaseWithFakes({ records: RECORDS, profile, tokens });
+        try {
+            return await appFirebase.getHaebitVideoPayload('vidMemb01');
+        } finally {
+            restore();
+        }
+    }
+
+    const open = await videoPayloadWith(null);
+    assert.equal(fingerprintHaebitVideoPayload(await videoPayloadWith(null)), fingerprintHaebitVideoPayload(open));
+
+    // 렌더러가 쓰는 값(제목·사진·감사일기)이 바뀌고, 지문도 바뀐다.
+    for (const [settings, field] of [
+        [{ hideIdentity: true }, 'title'],
+        [{ hideDiet: true }, 'galleryMedia'],
+        [{ hideMind: true }, 'gratitudeEntries']
+    ]) {
+        const changed = await videoPayloadWith(settings);
+        assert.ok(changed, JSON.stringify(settings));
+        assert.notDeepEqual(changed[field], open[field], JSON.stringify(settings));
+        assert.notEqual(fingerprintHaebitVideoPayload(changed), fingerprintHaebitVideoPayload(open), JSON.stringify(settings));
+    }
+
+    // 실제 경로: 공개 상태로 만든 영상을, 회원이 이름을 숨긴 뒤 열면 내주지 않는다.
+    await readyVideoJob('vidMemb02', open);
+    const hiddenName = loadAppFirebaseWithFakes({
+        records: RECORDS,
+        profile: { displayName: '김해빛', settings: { shareSettings: { hideIdentity: true } } },
+        tokens
+    });
+    try {
+        assert.equal(await getServableHaebitVideo('vidMemb02', hiddenName.appFirebase.getHaebitVideoPayload), null);
+    } finally {
+        hiddenName.restore();
+    }
+    assert.equal(getHaebitVideoJobStatus('vidMemb02').status, 'idle');
+});

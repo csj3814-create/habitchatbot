@@ -14,21 +14,12 @@ const { shouldRunSelfPing } = require('./utils/selfPingWindow');
 const { createRetentionRunner } = require('./modules/retention');
 const { createKakaoRouter } = require('./routes/kakao');
 const { createMessengerbotRouter } = require('./routes/messengerbot');
-const {
-    initAppFirebase,
-    getHaebitSharePagePayload,
-    getHaebitVideoPayload
-} = require('./modules/appFirebase');
+const { createPublicShareRouter } = require('./routes/publicShare');
+const { initAppFirebase } = require('./modules/appFirebase');
 const {
     getChatbotConnectToken,
     completeChatbotConnect
 } = require('./modules/chatbotConnect');
-const { renderHaebitSharePage } = require('./utils/haebitSharePage');
-const {
-    getHaebitVideoJobStatus,
-    getServableHaebitVideo
-} = require('./utils/haebitVideoRenderer');
-const { renderHaebitVideoProgressPage } = require('./utils/haebitVideoPage');
 
 if (!process.env.GEMINI_API_KEY) {
     console.error('[FATAL] GEMINI_API_KEY is not configured. Check your .env file.');
@@ -75,32 +66,6 @@ const apiLimiter = rateLimit({
 });
 
 app.use('/api/', apiLimiter);
-
-const publicShareLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 60,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: '<h1>잠시 후 다시 시도해 주세요.</h1>'
-});
-
-const publicVideoLimiter = rateLimit({
-    windowMs: 10 * 60 * 1000,
-    max: 8,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: '잠시 후 다시 영상을 만들어 주세요.'
-});
-
-const videoStatusLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: 180,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { status: 'error', progress: 0, message: '잠시 후 다시 확인해 주세요.' }
-});
-
-const HAEBIT_SHARE_CODE_PATTERN = /^[A-Za-z0-9_-]{8,24}$/;
 
 function applyConnectCors(req, res) {
     const origin = req.headers.origin;
@@ -163,101 +128,8 @@ app.get('/', (req, res) => {
     res.send('<h1>Habits School chatbot server is running.</h1><p>Use the configured Kakao or MessengerBot endpoint.</p>');
 });
 
-async function handleHaebitSharePage(req, res, next) {
-    const shareCode = String(req.params.token || req.params.shareCode || '').trim();
-
-    if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
-        return next();
-    }
-
-    try {
-        const payload = await getHaebitSharePagePayload(shareCode);
-        if (!payload) {
-            return res.status(404).send('<h1>해빛 기록을 찾을 수 없어요.</h1><p>링크가 잘못되었거나 공유 기록이 더 이상 공개 상태가 아닙니다.</p>');
-        }
-
-        res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        // 회원이 숨기거나 보관에 들어가면 바로 닫혀야 하므로 어디에도 캐시하지 않는다.
-        res.setHeader('Cache-Control', 'private, no-store');
-        return res.status(200).send(renderHaebitSharePage(payload));
-    } catch (error) {
-        console.error('[HaebitShare] render error:', error);
-        return res.status(500).send('<h1>잠시 후 다시 시도해 주세요.</h1>');
-    }
-}
-
-app.get('/h/:token', publicShareLimiter, handleHaebitSharePage);
-
-app.get('/video/:shareCode', publicShareLimiter, (req, res) => {
-    const shareCode = String(req.params.shareCode || '').trim();
-    if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
-        return res.status(404).send('<h1>영상 링크를 확인해 주세요.</h1>');
-    }
-
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).send(renderHaebitVideoProgressPage({ shareCode }));
-});
-
-app.post('/video/:shareCode/start', publicVideoLimiter, async (req, res) => {
-    const shareCode = String(req.params.shareCode || '').trim();
-    if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
-        return res.status(404).json({
-            status: 'error',
-            progress: 0,
-            message: '영상 링크를 확인해 주세요.'
-        });
-    }
-
-    const existingJob = getHaebitVideoJobStatus(shareCode);
-    if (existingJob.status === 'processing' || existingJob.status === 'ready') {
-        return res.status(202).json(existingJob);
-    }
-
-    return res.status(409).json({
-        status: 'idle',
-        progress: 0,
-        message: '아직 서버에서 만들고 있는 영상이 없어요. 채팅방에서 !하루영상 을 다시 입력해 주세요.'
-    });
-});
-
-app.get('/video/:shareCode/status', videoStatusLimiter, (req, res) => {
-    const shareCode = String(req.params.shareCode || '').trim();
-    if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
-        return res.status(404).json({ status: 'error', progress: 0, message: '영상 링크를 확인해 주세요.' });
-    }
-
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json(getHaebitVideoJobStatus(shareCode));
-});
-
-app.get('/v/:shareCode.mp4', publicShareLimiter, async (req, res) => {
-    const shareCode = String(req.params.shareCode || '').trim();
-    if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
-        return res.status(404).send('not-found');
-    }
-
-    let video;
-    try {
-        video = await getServableHaebitVideo(shareCode, getHaebitVideoPayload);
-    } catch (error) {
-        console.error('[HaebitVideo] visibility check failed:', error.message);
-        return res.status(503).send('try-again-later');
-    }
-
-    if (!video) {
-        return res.redirect(302, `/video/${encodeURIComponent(shareCode)}`);
-    }
-
-    res.setHeader('Content-Type', 'video/mp4');
-    res.setHeader('Content-Length', video.length);
-    res.setHeader('Content-Disposition', 'inline; filename="haebit-2days.mp4"');
-    res.setHeader('Cache-Control', 'private, max-age=300');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return res.status(200).send(video);
-});
-
-app.get('/:shareCode', publicShareLimiter, handleHaebitSharePage);
+// 공개 링크(하루 기록 페이지·해빛 영상). 한 칸 경로를 받으므로 /, /health 뒤에 둔다.
+app.use(createPublicShareRouter());
 
 app.get('/api/chatbot-connect/:token', async (req, res) => {
     applyConnectCors(req, res);

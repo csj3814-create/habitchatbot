@@ -1,0 +1,166 @@
+/**
+ * 로그인 없이 여는 공개 링크: 하루 기록 페이지(/h/:token, /:shareCode)와 해빛 영상
+ * (/video/:shareCode, /video/:shareCode/status, /video/:shareCode/start, /v/:shareCode.mp4).
+ *
+ * 회원이 앱에서 숨기거나 30일 보관(탈퇴 유예)에 들어가면 바로 닫혀야 한다. 그래서
+ *  - 기록 페이지는 어디에도 캐시하지 않는다.
+ *  - 완성 영상은 내주기 전에 지금 공개된 내용과 렌더할 때의 내용을 비교한다(getServableHaebitVideo).
+ *  - 진행 페이지가 「완성」을 보이기 전에 상태 API 도 같은 확인을 한다. 그러지 않으면 페이지는 완성으로
+ *    멈추고, 영상 요청만 버려져 재생되지 않는 플레이어가 남는다.
+ *
+ * 마지막의 /:shareCode 는 한 칸짜리 경로를 모두 받으므로 이 라우터는 index.js 의 다른 한 칸 경로
+ * (/, /health) 뒤에 둔다. 공유 코드 모양이 아니면 next() 로 넘긴다.
+ */
+
+const { Router } = require('express');
+const rateLimit = require('express-rate-limit');
+
+const HAEBIT_SHARE_CODE_PATTERN = /^[A-Za-z0-9_-]{8,24}$/;
+
+const IDLE_MESSAGE = '아직 서버에서 만들고 있는 영상이 없어요. 채팅방에서 !하루영상 을 다시 입력해 주세요.';
+
+function createDefaultLimiters() {
+    return {
+        share: rateLimit({
+            windowMs: 60 * 1000,
+            max: 60,
+            standardHeaders: true,
+            legacyHeaders: false,
+            message: '<h1>잠시 후 다시 시도해 주세요.</h1>'
+        }),
+        video: rateLimit({
+            windowMs: 10 * 60 * 1000,
+            max: 8,
+            standardHeaders: true,
+            legacyHeaders: false,
+            message: '잠시 후 다시 영상을 만들어 주세요.'
+        }),
+        status: rateLimit({
+            windowMs: 60 * 1000,
+            max: 180,
+            standardHeaders: true,
+            legacyHeaders: false,
+            message: { status: 'error', progress: 0, message: '잠시 후 다시 확인해 주세요.' }
+        })
+    };
+}
+
+function readShareCode(req) {
+    return String(req.params.token || req.params.shareCode || '').trim();
+}
+
+function createPublicShareRouter(overrides = {}) {
+    const deps = {
+        ...require('../modules/appFirebase'),
+        ...require('../utils/haebitVideoRenderer'),
+        ...require('../utils/haebitSharePage'),
+        ...require('../utils/haebitVideoPage'),
+        ...overrides
+    };
+    const limiters = overrides.limiters || createDefaultLimiters();
+    const router = Router();
+
+    async function handleHaebitSharePage(req, res, next) {
+        const shareCode = readShareCode(req);
+        if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
+            return next();
+        }
+
+        try {
+            const payload = await deps.getHaebitSharePagePayload(shareCode);
+            if (!payload) {
+                return res.status(404).send('<h1>해빛 기록을 찾을 수 없어요.</h1><p>링크가 잘못되었거나 공유 기록이 더 이상 공개 상태가 아닙니다.</p>');
+            }
+
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            // 회원이 숨기거나 보관에 들어가면 바로 닫혀야 하므로 어디에도 캐시하지 않는다.
+            res.setHeader('Cache-Control', 'private, no-store');
+            return res.status(200).send(deps.renderHaebitSharePage(payload));
+        } catch (error) {
+            console.error('[HaebitShare] render error:', error);
+            return res.status(500).send('<h1>잠시 후 다시 시도해 주세요.</h1>');
+        }
+    }
+
+    router.get('/h/:token', limiters.share, handleHaebitSharePage);
+
+    router.get('/video/:shareCode', limiters.share, (req, res) => {
+        const shareCode = readShareCode(req);
+        if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
+            return res.status(404).send('<h1>영상 링크를 확인해 주세요.</h1>');
+        }
+
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).send(deps.renderHaebitVideoProgressPage({ shareCode }));
+    });
+
+    router.post('/video/:shareCode/start', limiters.video, async (req, res) => {
+        const shareCode = readShareCode(req);
+        if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
+            return res.status(404).json({
+                status: 'error',
+                progress: 0,
+                message: '영상 링크를 확인해 주세요.'
+            });
+        }
+
+        const existingJob = deps.getHaebitVideoJobStatus(shareCode);
+        if (existingJob.status === 'processing' || existingJob.status === 'ready') {
+            return res.status(202).json(existingJob);
+        }
+
+        return res.status(409).json({ status: 'idle', progress: 0, message: IDLE_MESSAGE });
+    });
+
+    router.get('/video/:shareCode/status', limiters.status, async (req, res) => {
+        const shareCode = readShareCode(req);
+        if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
+            return res.status(404).json({ status: 'error', progress: 0, message: '영상 링크를 확인해 주세요.' });
+        }
+
+        res.setHeader('Cache-Control', 'no-store');
+        if (deps.getHaebitVideoJobStatus(shareCode).status === 'ready') {
+            // 「완성」을 알리기 전에 지금도 내줄 수 있는지 본다. 안 되면 작업이 지워져 idle 로 답한다.
+            try {
+                await deps.getServableHaebitVideo(shareCode, deps.getHaebitVideoPayload);
+            } catch (error) {
+                console.error('[HaebitVideo] visibility check failed:', error.message);
+                return res.status(200).json({ status: 'error', progress: 0, message: '잠시 후 다시 확인해 주세요.' });
+            }
+        }
+        return res.status(200).json(deps.getHaebitVideoJobStatus(shareCode));
+    });
+
+    router.get('/v/:shareCode.mp4', limiters.share, async (req, res) => {
+        const shareCode = readShareCode(req);
+        if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
+            return res.status(404).send('not-found');
+        }
+
+        let video;
+        try {
+            video = await deps.getServableHaebitVideo(shareCode, deps.getHaebitVideoPayload);
+        } catch (error) {
+            console.error('[HaebitVideo] visibility check failed:', error.message);
+            return res.status(503).send('try-again-later');
+        }
+
+        if (!video) {
+            return res.redirect(302, `/video/${encodeURIComponent(shareCode)}`);
+        }
+
+        res.setHeader('Content-Type', 'video/mp4');
+        res.setHeader('Content-Length', video.length);
+        res.setHeader('Content-Disposition', 'inline; filename="haebit-2days.mp4"');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        return res.status(200).send(video);
+    });
+
+    router.get('/:shareCode', limiters.share, handleHaebitSharePage);
+
+    return router;
+}
+
+module.exports = { createPublicShareRouter, HAEBIT_SHARE_CODE_PATTERN };

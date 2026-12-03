@@ -1,0 +1,150 @@
+// 공개 링크 라우트(routes/publicShare.js)를 실제 express 로 띄워 HTTP 로 확인한다.
+// 앱 데이터와 영상 작업은 가짜로 넣고, 속도 제한은 끈다.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const express = require('express');
+
+const { createPublicShareRouter } = require('../routes/publicShare');
+
+const CODE = 'abc123XY';
+const pass = (req, res, next) => next();
+const NO_LIMITS = { share: pass, video: pass, status: pass };
+
+async function serve(overrides) {
+    const app = express();
+    app.use(createPublicShareRouter({ limiters: NO_LIMITS, ...overrides }));
+    const server = await new Promise((resolve) => {
+        const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+    });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    return {
+        get: (path, init) => fetch(base + path, { redirect: 'manual', ...init }),
+        close: () => new Promise((resolve) => server.close(resolve))
+    };
+}
+
+test('the record page is never cached and closes when the record is no longer public', async (t) => {
+    let payload = { title: '오늘 기록' };
+    let loads = 0;
+    const app = await serve({
+        getHaebitSharePagePayload: async (code) => {
+            loads += 1;
+            assert.equal(code, CODE);
+            if (payload instanceof Error) throw payload;
+            return payload;
+        },
+        renderHaebitSharePage: (data) => `<h1>${data.title}</h1>`
+    });
+    t.after(app.close);
+
+    for (const path of [`/${CODE}`, `/h/${CODE}`]) {
+        const response = await app.get(path);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get('cache-control'), 'private, no-store');
+        assert.equal(await response.text(), '<h1>오늘 기록</h1>');
+    }
+
+    // 회원이 숨기거나 30일 보관에 들어가면 payload 가 없다.
+    payload = null;
+    const closed = await app.get(`/${CODE}`);
+    assert.equal(closed.status, 404);
+    assert.match(await closed.text(), /더 이상 공개 상태가 아닙니다/);
+
+    payload = new Error('firestore down');
+    const failed = await app.get(`/${CODE}`);
+    assert.equal(failed.status, 500);
+
+    // 공유 코드 모양이 아니면 앱 데이터를 읽지 않고 다음 라우트로 넘긴다.
+    const before = loads;
+    assert.equal((await app.get('/short')).status, 404);
+    assert.equal((await app.get('/h/bad!code!!')).status, 404);
+    assert.equal(loads, before);
+});
+
+test('the status API re-checks a finished video before calling it ready', async (t) => {
+    const loadPayload = async () => null;
+    let job = { status: 'ready', progress: 100, message: '완성' };
+    let check = async () => {
+        // 지금 공개 내용이 렌더할 때와 다르면 작업이 지워진다.
+        job = { status: 'idle', progress: 0, message: '!하루영상 을 다시 입력해 주세요.' };
+        return null;
+    };
+    let checks = 0;
+    const app = await serve({
+        getHaebitVideoPayload: loadPayload,
+        getHaebitVideoJobStatus: () => job,
+        getServableHaebitVideo: async (code, load) => {
+            checks += 1;
+            assert.equal(code, CODE);
+            assert.equal(load, loadPayload);
+            return check();
+        }
+    });
+    t.after(app.close);
+
+    const stale = await app.get(`/video/${CODE}/status`);
+    assert.equal(stale.status, 200);
+    assert.equal(stale.headers.get('cache-control'), 'no-store');
+    assert.equal((await stale.json()).status, 'idle');
+
+    // 확인이 실패하면 완성이라 하지 않고, 작업도 그대로 둔다.
+    job = { status: 'ready', progress: 100, message: '완성' };
+    check = async () => { throw new Error('firestore down'); };
+    const failed = await app.get(`/video/${CODE}/status`);
+    assert.equal(failed.status, 200);
+    assert.deepEqual(await failed.json(), { status: 'error', progress: 0, message: '잠시 후 다시 확인해 주세요.' });
+    assert.equal(job.status, 'ready');
+
+    // 아직 만드는 중이면 확인하지 않는다.
+    const before = checks;
+    job = { status: 'processing', progress: 40, message: '만드는 중' };
+    assert.equal((await (await app.get(`/video/${CODE}/status`)).json()).status, 'processing');
+    assert.equal(checks, before);
+
+    check = async () => Buffer.from('mp4');
+    job = { status: 'ready', progress: 100, message: '완성' };
+    assert.equal((await (await app.get(`/video/${CODE}/status`)).json()).status, 'ready');
+});
+
+test('the mp4 is served only while it still matches what is public', async (t) => {
+    let result = Buffer.from('fake-mp4-bytes');
+    const app = await serve({
+        getHaebitVideoPayload: async () => ({}),
+        getServableHaebitVideo: async () => {
+            if (result instanceof Error) throw result;
+            return result;
+        }
+    });
+    t.after(app.close);
+
+    const ok = await app.get(`/v/${CODE}.mp4`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'video/mp4');
+    assert.equal(ok.headers.get('cache-control'), 'private, max-age=300');
+    assert.equal(Buffer.from(await ok.arrayBuffer()).toString(), 'fake-mp4-bytes');
+
+    result = null;
+    const gone = await app.get(`/v/${CODE}.mp4`);
+    assert.equal(gone.status, 302);
+    assert.equal(gone.headers.get('location'), `/video/${CODE}`);
+
+    result = new Error('firestore down');
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 503);
+});
+
+test('the start endpoint never starts a render from the web', async (t) => {
+    let job = { status: 'idle', progress: 0 };
+    const app = await serve({ getHaebitVideoJobStatus: () => job });
+    t.after(app.close);
+
+    const idle = await app.get(`/video/${CODE}/start`, { method: 'POST' });
+    assert.equal(idle.status, 409);
+    assert.match((await idle.json()).message, /!하루영상 을 다시 입력/);
+
+    job = { status: 'processing', progress: 30 };
+    assert.equal((await app.get(`/video/${CODE}/start`, { method: 'POST' })).status, 202);
+
+    const page = await app.get(`/video/${CODE}`);
+    assert.equal(page.status, 200);
+    assert.equal(page.headers.get('cache-control'), 'no-store');
+});
