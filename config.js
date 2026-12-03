@@ -4,7 +4,9 @@
 
 module.exports = {
     PORT: process.env.PORT || 3000,
-    GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    // gemini-2.5-flash 는 2026-12-01 종료 후 이 모델로 자동 전환되고 있었다(2026-12-04 modelVersion 확인).
+    // 바꿀 때는 tasks/gemini-model-checklist.md 를 돌린다.
+    GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     SESSION_TTL_MS: parseInt(process.env.SESSION_TTL_MS, 10) || 1000 * 60 * 60 * 2,
     SELF_PING_INTERVAL_MS: parseInt(process.env.SELF_PING_INTERVAL_MS, 10) || 10 * 60 * 1000,
     SELF_PING_SLEEP_START_HOUR_KST:

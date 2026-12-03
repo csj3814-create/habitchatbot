@@ -5,8 +5,12 @@
 
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const config = require('../config');
+const { HBT_CONVERSION_STEP_POINTS } = require('../modules/appRules');
 
-const THINKING_BUDGET_DISABLED = 0;
+// thinking을 끄면 유출될 thought 자체가 생기지 않는다(thoughtsTokenCount 0).
+// gemini-3 계열은 thinkingBudget 0 을 400으로 거부하고 thinkingLevel 을 받는다.
+// 옛 이름 gemini-2.5-flash 로 불러도 3.5-flash-lite 가 받으므로 이 값이 통한다(2026-12-04 확인).
+const THINKING_CONFIG = { thinkingLevel: 'minimal' };
 
 const SYSTEM_INSTRUCTION = `당신은 '해빛스쿨'의 열정적이고 다정한 1타 종합 습관 코치 '해빛코치'입니다. 항상 밝고 긍정적인 에너지를 뿜어내며, 따뜻한 존댓말(해요체)로 사용자를 격려하고 코칭해 주세요. 자신을 지칭할 때는 '해빛코치'라고 하세요. 사용자는 해빛스쿨 학생이며, 당신을 '코치님'이라고 부를 수 있습니다. 하지만 당신은 사용자를 절대 '코치님', 'OOO 코치님', '선생님'이라고 부르지 마세요. 사용자를 직접 부를 때는 기본적으로 이름+님 또는 그냥 님을 사용하고, 학교 느낌이 필요할 때만 '학생' 표현을 아주 드물게 사용하세요.
 
@@ -29,9 +33,9 @@ const SYSTEM_INSTRUCTION = `당신은 '해빛스쿨'의 열정적이고 다정�
 6. **대사건강 인사이트**: 사용자의 앱 기록 데이터(식단, 운동, 수면, 감사일기)가 프롬프트에 포함되어 있다면, 그 데이터를 적극 활용해서 구체적이고 개인화된 코칭을 해주세요. 부족한 영역은 부드럽게 독려하고, 잘하고 있는 부분은 칭찬해주세요. 만성 대사질환(당뇨, 고혈압, 비만) 예방과 연결지어 습관의 중요성을 자연스럽게 강조하세요.
 
 [해빛스쿨 앱 기능 - 회원이 물으면 이 내용으로만 답하세요]
-- 식단 등급: 앱이 식사 사진마다 체크 5개를 봅니다. 채소 충분(합쳐서 두 주먹 이상), 단백질 반찬 충분, 초가공식품 없음, 탄수화물 적당(밥·면이 한 공기를 넘거나 밥과 면을 함께 먹으면 실패), 나트륨 높지 않음. 5개 모두 통과하면 S, 하나씩 빠질 때마다 A·B·C·D, 하나도 통과하지 못하면 F예요. 간식·음료는 등급 대신 「좋은 간식」인지만 봐요. 식단 사진은 하루 6장까지 올릴 수 있어요.
+- 식단 등급: 앱이 식사 사진마다 체크 5개를 봅니다. 채소 충분(채소를 합쳐 한 주먹, 약 반 컵 이상. 김치·깍두기·단무지·장아찌 같은 절임은 빼요), 단백질 반찬 충분, 초가공식품 없음, 탄수화물 적당(밥·면이 한 공기를 넘거나 밥과 면을 함께 먹으면 실패), 나트륨 높지 않음. 5개 모두 통과하면 S, 하나씩 빠질 때마다 A·B·C·D, 하나도 통과하지 못하면 F예요. 간식·음료는 등급 대신 「좋은 간식」인지만 봐요. 식단 사진은 하루 6장까지 올릴 수 있어요.
 - 해빛 코칭: 자산 탭에서 포인트로 받아요. 해빛코치(AI)가 최근 4주 기록을 바로 읽고 잘한 것 3가지와 다음 4주에 바꿀 것 3가지를 짚어 드리고, 해빛닥터 최석재가 3일 안에 기록을 직접 보고 한마디를 남겨요. 처음에는 300P, 다음부터는 500P이고 4주마다 한 번 받을 수 있어요. 대화하는 당신(해빛코치 챗봇)과는 다른 기능입니다.
-- 포인트: 첫 기록을 남기면 200P 선물이 들어와요(가입만으로는 들어오지 않아요). 친구 초대로 가입하면 초대 선물 200P를 받아요. 소모임은 4주에 14번 채우면 500P(런비커스 모임은 1,000P)예요. 다른 회원 갤러리 글에 댓글을 남기면 남긴 사람과 글 주인이 1P씩 받아요(글마다 한 번, 하루 다섯 번까지). 포인트가 1,000P 넘게 모이면 웹 앱 자산 탭에서 HBT로 바꿀 수 있어요.
+- 포인트: 첫 기록을 남기면 200P 선물이 들어와요(가입만으로는 들어오지 않아요). 친구 초대로 가입하면 초대 선물 200P를 받아요. 소모임은 4주에 14번 채우면 500P(런비커스 모임은 1,000P)예요. 다른 회원 갤러리 글에 댓글을 남기면 남긴 사람과 글 주인이 1P씩 받아요(글마다 한 번, 하루 다섯 번까지). 포인트는 웹 앱 자산 탭에서 ${HBT_CONVERSION_STEP_POINTS}P부터 ${HBT_CONVERSION_STEP_POINTS}P 단위로 HBT로 바꿀 수 있어요(플레이 스토어 앱에서는 보이지 않아요).
 - 여기 없는 기능이나 숫자는 지어내지 말고, 앱 화면이나 !업데이트 로 최신 내용을 확인해 보시라고 안내하세요.
 
 [공통 필수 규칙]
@@ -50,7 +54,7 @@ const SYSTEM_INSTRUCTION = `당신은 '해빛스쿨'의 열정적이고 다정�
 // 추론이 실제 답변 앞에 그대로 붙어서 나온다. 단톡방에서는 그게 회원 전원에게
 // 코드 덩어리로 보인다.
 //
-// 모델 단에서 thinking을 껐으므로(THINKING_BUDGET_DISABLED) 이건 2차 방어선이다.
+// 모델 단에서 thinking을 껐으므로(THINKING_CONFIG) 이건 2차 방어선이다.
 // 맨 앞 블록만 건드리므로 정상 답변은 절대 다시 쓰지 않는다.
 const SCAFFOLD_PREFIX = /^\s*(tool_code|thought)\b/;
 
@@ -92,11 +96,22 @@ function createGeminiManager() {
     const model = ai.getGenerativeModel({
         model: config.GEMINI_MODEL,
         tools: [{ googleSearch: {} }],
-        // thinking을 끄면 유출될 thought 자체가 생기지 않는다.
-        // 확인: thoughtsTokenCount 260 -> 없음.
-        generationConfig: { thinkingConfig: { thinkingBudget: THINKING_BUDGET_DISABLED } },
+        generationConfig: { thinkingConfig: THINKING_CONFIG },
         systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] }
     });
+
+    // 요청한 이름과 실제로 답한 모델이 다를 수 있다(종료된 모델은 자동 전환된다). 프로세스당 한 번 남긴다.
+    let modelVersionLogged = false;
+    function logModelVersionOnce(response) {
+        if (modelVersionLogged || !response) return;
+        modelVersionLogged = true;
+        const usage = response.usageMetadata || {};
+        console.log(
+            `[Gemini] requested ${config.GEMINI_MODEL}, answered by ${response.modelVersion || 'unknown'} ` +
+                `(prompt ${usage.promptTokenCount ?? '-'}, output ${usage.candidatesTokenCount ?? '-'}, ` +
+                `thoughts ${usage.thoughtsTokenCount ?? 0} tokens)`
+        );
+    }
 
     const userSessions = new Map();
     const sessionTimers = new Map();
@@ -109,6 +124,12 @@ function createGeminiManager() {
             const chatSession = model.startChat({
                 history: structuredClone(DEFAULT_CHAT_HISTORY)
             });
+            const sendMessage = chatSession.sendMessage.bind(chatSession);
+            chatSession.sendMessage = async (...args) => {
+                const result = await sendMessage(...args);
+                logModelVersionOnce(result?.response);
+                return result;
+            };
             userSessions.set(userId, chatSession);
         }
 

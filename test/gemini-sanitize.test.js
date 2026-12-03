@@ -82,3 +82,30 @@ test('system instruction knows the current app features and their numbers', () =
     assert.match(SYSTEM_INSTRUCTION, /지어내지 말고/);
     assert.match(SYSTEM_INSTRUCTION, /https:\/\/habitschool\.kr/);
 });
+
+// 앱 기준(habitschool functions/runtime.js): 채소는 11-22부터 「합쳐서 한 주먹」, HBT 전환은
+// 100P부터 100P 단위. 1,000P는 웹에만 뜨는 안내 줄의 기준이라 전환 조건이 아니다(!HBT 와 같아야 한다).
+test('system instruction uses the app rules for vegetables and HBT conversion', () => {
+    assert.match(SYSTEM_INSTRUCTION, /합쳐 한 주먹/);
+    assert.match(SYSTEM_INSTRUCTION, /김치·깍두기·단무지·장아찌 같은 절임은 빼요/);
+    assert.doesNotMatch(SYSTEM_INSTRUCTION, /두 주먹/);
+
+    assert.match(SYSTEM_INSTRUCTION, /100P부터 100P 단위로 HBT로 바꿀 수 있어요/);
+    const sentences = SYSTEM_INSTRUCTION.split(/(?<=[.!?])\s+|\n/);
+    assert.ok(sentences.some((sentence) => sentence.includes('런비커스 모임은 1,000P')));
+    for (const sentence of sentences) {
+        assert.ok(!(sentence.includes('1,000P') && sentence.includes('HBT')), sentence);
+    }
+});
+
+test('the coach asks for the pinned model without thinking tokens', () => {
+    const config = require('../config');
+    const { createGeminiManager } = require('../utils/gemini');
+    const { model } = createGeminiManager();
+
+    // gemini-2.5-flash 는 2026-12-01 종료 후 gemini-3.5-flash-lite 로 자동 전환되고 있었다.
+    assert.equal(model.model, `models/${config.GEMINI_MODEL}`);
+    if (!process.env.GEMINI_MODEL) assert.equal(config.GEMINI_MODEL, 'gemini-3.5-flash-lite');
+    // gemini-3 계열은 thinkingBudget 0 을 400으로 거부한다.
+    assert.deepEqual(model.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
+});

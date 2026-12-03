@@ -13,6 +13,7 @@
 
 const { getUserProfile, getLatestMiningRate } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
+const { HBT_CONVERSION_STEP_POINTS: STEP } = require('../modules/appRules');
 
 const APP_URL = 'https://habitschool.kr/';
 
@@ -35,7 +36,7 @@ function formatMonthDay(dateStr) {
 
 function formatRateLine(rate) {
     if (!rate) return '';
-    return `이번 주 전환 비율: 100P → ${formatNumber(rate.rate * 100)} HBT`;
+    return `이번 주 전환 비율: ${STEP}P → ${formatNumber(rate.rate * STEP)} HBT`;
 }
 
 /** users/{uid}.activeChallenges.{mini|weekly|master} — 빈 칸은 건너뛴다. */
@@ -67,7 +68,7 @@ function buildHbtGuide(rate) {
         '💰 HBT 안내',
         'HBT는 해빛스쿨 기록으로 모은 포인트를 바꿔 받는 해빛스쿨 토큰이에요.',
         '',
-        '· 전환: 웹 앱 자산 탭에서 100P부터 100P 단위로'
+        `· 전환: 웹 앱 자산 탭에서 ${STEP}P부터 ${STEP}P 단위로`
     ];
     const rateLine = formatRateLine(rate);
     if (rateLine) lines.push(`  ${rateLine}`);
