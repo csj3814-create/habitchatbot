@@ -349,7 +349,8 @@ ${LENGTH_DIRECTIVE}
             return res.json({ reply });
         } catch (error) {
             console.error('Error handling MessengerBot request:', error);
-            return res.status(500).json({ reply: '죄송해요. 일시적인 오류가 발생했어요.' });
+            // 200으로 보낸다. 폰 스크립트(Jsoup)는 2xx가 아니면 예외로 버려서 방에 아무 답도 안 올라간다.
+            return res.json({ reply: '죄송해요. 일시적인 오류가 발생했어요. 잠시 후 다시 시도해 주세요.' });
         }
     });
 

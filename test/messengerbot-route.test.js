@@ -518,6 +518,27 @@ test('messengerbot coach context counts the last 3 calendar days, not the last 3
     assert.doesNotMatch(stale, /식단 \d일/);
 });
 
+test('messengerbot answers 200 with an apology when something fails, so the phone still posts it', async () => {
+    // 폰 스크립트(Jsoup)는 2xx가 아닌 응답을 예외로 버린다. 500이면 방에 아무것도 안 올라간다.
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    const router = createMessengerbotRouter({
+        getChatSession() {
+            return {
+                async sendMessage() {
+                    throw new Error('503 Service Unavailable');
+                }
+            };
+        }
+    });
+
+    const response = await postJsonToRouter(router, { room: 'open-chat', msg: '안녕하세요', sender: '김해빛' });
+    assert.equal(response.status, 200);
+    assert.match(response.json.reply, /일시적인 오류가 발생했어요/);
+});
+
 test('messengerbot share command replies with the app share-card link only', async () => {
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),
