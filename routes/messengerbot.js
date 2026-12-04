@@ -80,7 +80,7 @@ const KAKAO_REPLY_MAX_LENGTH = 480;
 const EMERGENCY_REPLY_MAX_LENGTH = 1000;
 const EMERGENCY_REPLY = /119|응급실/;
 const LENGTH_DIRECTIVE =
-    '[단톡방 답변이에요. 본문은 공백 포함 250자 이내, 2~3문장으로 핵심만 쓰고, 이름은 한 번만 부르세요. 단, 응급 증상 안내는 이 길이 제한보다 빠짐없이 쓰는 것이 먼저예요.]';
+    '[단톡방 답변이에요. 본문은 공백 포함 250자 이내, 2~3문장으로 핵심만 쓰고, 이름은 한 번만 부르세요. 단, 응급 증상이나 위험 수치 안내는 이 길이 제한을 따르지 말고, 시스템 지침의 응급 안내(삼키지 못하거나 의식이 흐리면 입에 아무것도 넣지 말고 바로 119 등)를 한 문장도 빼지 말고 쓰세요.]';
 
 function isYoutubeRecommendationCommand(command) {
     return command === '영상추천' || command === '추천영상' || command === '유튜브추천';
