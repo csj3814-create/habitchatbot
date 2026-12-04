@@ -1229,6 +1229,7 @@ test('handleToday appends a YouTube recommendation on ordinary KST dates', async
                 hasSleep: () => false,
                 hasGratitude: () => false,
                 hasMeditation: () => false,
+                isActiveLog: () => true,
                 getKstDateStr: () => '2026-06-09'
             },
             './bestRecords': {
@@ -1273,6 +1274,7 @@ test('handleToday appends weekly best records on KST Mondays', async () => {
                 hasSleep: () => false,
                 hasGratitude: () => false,
                 hasMeditation: () => false,
+                isActiveLog: () => true,
                 getKstDateStr: () => '2026-06-08'
             },
             './bestRecords': {
@@ -1312,6 +1314,7 @@ test('handleToday appends monthly best records on KST first day of month', async
                 hasSleep: () => false,
                 hasGratitude: () => false,
                 hasMeditation: () => false,
+                isActiveLog: () => true,
                 getKstDateStr: () => '2026-07-01'
             },
             './bestRecords': {
@@ -1350,6 +1353,7 @@ test('handleToday appends both weekly and monthly best records when KST date is 
                 hasSleep: () => false,
                 hasGratitude: () => false,
                 hasMeditation: () => false,
+                isActiveLog: () => true,
                 getKstDateStr: () => '2026-06-01'
             },
             './bestRecords': {

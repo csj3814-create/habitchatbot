@@ -1,5 +1,6 @@
 // 앱이 인정하는 기록을 봇도 같은 것으로 센다.
 //  - 기록 판정: daily_logs.awardedPoints (habitschool functions/points-utils.js)
+//  - 기록한 날 = 포인트 받은 날, v627 (habitschool functions/activity-days.js isActiveLog)
 //  - 연속 기록: users.currentStreak + lastLogDate (habitschool functions/streak-freshness.js)
 //  - 30일 보관 중인 탈퇴 회원: account_holds/{uid} (habitschool functions/account-deletion.js)
 const test = require('node:test');
@@ -10,9 +11,42 @@ const {
     hasDiet,
     hasExercise,
     hasSleep,
+    hasGratitude,
     hasMind,
+    isActiveLog,
+    getKstDateStr,
     resolveStreak
 } = require('../modules/statsHelpers');
+
+function loadWithMocks(targetPath, mocks) {
+    const resolvedTarget = require.resolve(targetPath);
+    const targetDir = path.dirname(resolvedTarget);
+    const originals = new Map();
+    for (const [request, exports] of Object.entries(mocks)) {
+        const resolved = require.resolve(request, { paths: [targetDir] });
+        originals.set(resolved, require.cache[resolved]);
+        require.cache[resolved] = { id: resolved, filename: resolved, loaded: true, exports };
+    }
+    delete require.cache[resolvedTarget];
+    try {
+        return require(resolvedTarget);
+    } finally {
+        delete require.cache[resolvedTarget];
+        for (const [resolved, original] of originals) {
+            if (original) require.cache[resolved] = original;
+            else delete require.cache[resolved];
+        }
+    }
+}
+
+// 앱을 열기만 해서 저장된 문서(v507, Health Connect 걸음). 8,000보가 안 돼 포인트가 없다.
+const STEPS_ONLY_LOG = {
+    steps: { count: 3000 },
+    exercise: { cardioList: [], strengthList: [] },
+    awardedPoints: { dietPoints: 0, exercisePoints: 0, mindPoints: 0 }
+};
+// 체중만 적은 날. 포인트 맵도 없다.
+const WEIGHT_ONLY_LOG = { metrics: { weight: 70 } };
 
 test('a day the app awarded counts even without photos or lists', () => {
     // 걸음수 8,000보만 있는 날: cardioList 는 비어 있고 awardedPoints 에만 남는다.
@@ -50,6 +84,39 @@ test('records without awardedPoints are still judged by their photos and lists',
 
     assert.equal(hasDiet({ date: '2026-03-01' }), false);
     assert.equal(hasExercise({ date: '2026-03-01', awardedPoints: { exercisePoints: 0 } }), false);
+
+    // 맵이 생기기 전 기록은 사진·목록이 있으면 기록한 날이다.
+    assert.equal(isActiveLog(legacy), true);
+    assert.equal(isActiveLog({ date: '2026-03-01', ...WEIGHT_ONLY_LOG }), false);
+});
+
+test('when the award map is there, only its points make a recorded day (v627)', () => {
+    // 사진은 올렸지만 포인트가 0이다(그저께 이전 날짜에 올린 사진 등). 앱은 기록한 날로 보지 않는다.
+    const photoWithoutPoints = {
+        date: '2026-11-28',
+        diet: { lunchUrl: 'https://example.com/l.jpg' },
+        exercise: { cardioList: [{ imageUrl: 'https://example.com/c.jpg' }] },
+        sleepAndMind: { sleepImageUrl: 'https://example.com/z.jpg', gratitude: '고마워요' },
+        awardedPoints: { dietPoints: 0, exercisePoints: 0, mindPoints: 0 }
+    };
+    assert.equal(hasDiet(photoWithoutPoints), false);
+    assert.equal(hasExercise(photoWithoutPoints), false);
+    assert.equal(hasMind(photoWithoutPoints), false);
+    assert.equal(isActiveLog(photoWithoutPoints), false);
+    // 수면·감사 칸은 무엇을 남겼는지 세는 집계라 그대로 본다.
+    assert.equal(hasSleep(photoWithoutPoints), true);
+    assert.equal(hasGratitude(photoWithoutPoints), true);
+
+    // 앱을 열기만 해서 저장된 걸음 문서와 체중만 적은 문서는 기록한 날이 아니다.
+    assert.equal(isActiveLog({ date: '2026-12-03', ...STEPS_ONLY_LOG }), false);
+    assert.equal(isActiveLog({ date: '2026-12-03', ...WEIGHT_ONLY_LOG }), false);
+
+    // 옛 이름의 맵(awarded)도 같은 식으로 본다.
+    const oldMap = { date: '2026-06-01', awarded: { exercise: true } };
+    assert.equal(hasExercise(oldMap), true);
+    assert.equal(hasDiet(oldMap), false);
+    assert.equal(isActiveLog(oldMap), true);
+    assert.equal(isActiveLog({ date: '2026-12-03', awardedPoints: { mindPoints: 10 } }), true);
 });
 
 test('sleep from Health Connect counts without a capture, unless the member edited the hours', () => {
@@ -89,9 +156,53 @@ test('the streak comes from the member document, not from the records that were 
     assert.equal(resolveStreak({ currentStreak: 5, lastLogDate: '2026-11-12' }, [], '2026-11-11'), 5);
 });
 
-test('without a usable member document the streak falls back to counting records', () => {
-    assert.equal(resolveStreak(null, [], '2026-11-11'), 0);
+const STEPS_ONLY_DAYS = ['2026-11-10', '2026-11-11'].map((date) => ({ date, ...STEPS_ONLY_LOG }));
+const DIET_DAYS = ['2026-11-10', '2026-11-11'].map((date) => ({ date, awardedPoints: { dietPoints: 10 } }));
+
+test('a member document without lastLogDate has no streak, whatever the records say', () => {
+    // 회원 문서를 읽었으면 그 값을 따른다(streak-freshness.js resolveStoredStreak). 기록으로 세지 않는다.
+    assert.equal(resolveStreak({}, STEPS_ONLY_DAYS, '2026-11-11'), 0);
+    assert.equal(resolveStreak({ currentStreak: 9 }, DIET_DAYS, '2026-11-11'), 0);
     assert.equal(resolveStreak({ currentStreak: 9 }, [], '2026-11-11'), 0);
+});
+
+test('only when the member document cannot be read are the days that earned points counted', () => {
+    assert.equal(resolveStreak(null, [], '2026-11-11'), 0);
+    // 자동 저장된 걸음 문서는 연속을 잇지 않는다.
+    assert.equal(resolveStreak(null, STEPS_ONLY_DAYS, '2026-11-11'), 0);
+    assert.equal(resolveStreak(null, DIET_DAYS, '2026-11-11'), 2);
+});
+
+function loadMyHabitsWithProfile(getUserProfile) {
+    const { normalizeShareSettings, resolveEffectiveShareSettings } = require('../modules/appFirebase');
+    return loadWithMocks(path.join(__dirname, '..', 'commands', 'myHabits.js'), {
+        '../modules/appFirebase': {
+            getUserRecords: async () => DIET_DAYS,
+            getUserProfile,
+            normalizeShareSettings,
+            resolveEffectiveShareSettings
+        },
+        '../modules/userMapping': {
+            getMapping: async () => ({ googleUid: 'uid-1' }),
+            getDisplayName: () => '김해빛'
+        },
+        '../modules/leaderboardLabels': { loadLeaderboardLabels: async () => ({ 'uid-1': '김해빛' }) }
+    }).handleMyHabits;
+}
+
+test('!내습관 counts the streak from records only when the member document cannot be read', async () => {
+    const user = { displayName: '김해빛' };
+    const options = { todayStr: '2026-11-11' };
+
+    const unreadable = loadMyHabitsWithProfile(async () => { throw new Error('UNAVAILABLE'); });
+    assert.match(await unreadable(user, options), /연속 기록 2일째/);
+
+    // 문서가 없다(30일 보관 중이면 앱이 users 문서를 옮긴다). 언제 기록했는지 모르니 연속은 없다.
+    const missing = loadMyHabitsWithProfile(async () => null);
+    assert.match(await missing(user, options), /오늘 기록을 남기면 연속 기록이 다시 시작돼요/);
+
+    const stored = loadMyHabitsWithProfile(async () => ({ currentStreak: 40, lastLogDate: '2026-11-11' }));
+    assert.match(await stored(user, options), /연속 기록 40일째/);
 });
 
 function loadAppFirebaseWithDb(db) {
@@ -172,8 +283,6 @@ test('a member in the 30-day hold is left out of everything the room sees', asyn
     const today = await appFirebase.getGalleryByDate('2026-11-10');
     assert.deepEqual(today.map((log) => log.userId), ['active-1', 'active-2']);
 
-    assert.equal(await appFirebase.getActiveUserCount('2026-11-10'), 2);
-
     const stats = await appFirebase.getWeeklyStats();
     assert.equal(stats.uniqueUsers, 2);
     assert.equal(stats.totalRecords, 2);
@@ -185,6 +294,64 @@ test('a member in the 30-day hold is left out of everything the room sees', asyn
     assert.deepEqual(ranged.map((entry) => entry.uid).sort(), ['active-1', 'active-2']);
     // 걸음수·수면처럼 awardedPoints 에만 남은 기록도 점수에 들어간다.
     assert.equal(ranged.find((entry) => entry.uid === 'active-1').score, 2.5);
+});
+
+// 2026-12-03 은 목요일이라 !오늘 아래에 주간·월간 베스트가 붙지 않는다.
+const THURSDAY = new Date('2026-12-03T12:00:00+09:00');
+
+function loadToday(logs) {
+    return loadWithMocks(path.join(__dirname, '..', 'commands', 'today.js'), {
+        '../modules/appFirebase': { getGalleryByDate: async () => logs },
+        './bestRecords': { handleBestRecords: async () => '' },
+        './youtubeRecommendation': { handleYoutubeRecommendation: async () => null }
+    });
+}
+
+function autoSavedRoomLogs(date) {
+    return [
+        { userId: 'active-1', date, awardedPoints: { dietPoints: 10, exercisePoints: 10 } },
+        { userId: 'active-2', date, awardedPoints: { mindPoints: 10 } },
+        { userId: 'steps-only', date, ...STEPS_ONLY_LOG },
+        { userId: 'weight-only', date, ...WEIGHT_ONLY_LOG }
+    ];
+}
+
+test('documents saved without points do not count as taking part in the room numbers', async (t) => {
+    process.env.APP_FIREBASE_KEY = '{}';
+    const date = getKstDateStr();
+    const logs = autoSavedRoomLogs(date);
+    const { appFirebase, restore } = loadAppFirebaseWithDb(createDb({ logs, heldUids: [] }));
+    t.after(restore);
+
+    // !현황
+    const stats = await appFirebase.getWeeklyStats();
+    assert.equal(stats.uniqueUsers, 2);
+    assert.equal(stats.totalRecords, 2);
+    assert.deepEqual(stats.dailyBreakdown.at(-1), { date, total: 2, users: 2 });
+
+    // !순위: 0점 회원은 인원과 평균에서 빠진다(주간·월간 베스트와 같은 기준).
+    const { handleRanking } = loadWithMocks(path.join(__dirname, '..', 'commands', 'ranking.js'), {
+        '../modules/appFirebase': { getWeeklyLeaderboard: appFirebase.getWeeklyLeaderboard },
+        '../modules/leaderboardLabels': {
+            loadLeaderboardLabels: async (entries) => Object.fromEntries(entries.map((entry) => [entry.uid, entry.uid]))
+        }
+    });
+    const ranking = await handleRanking();
+    assert.match(ranking, /2명 참여 \| 평균 1\.8점/);
+    assert.doesNotMatch(ranking, /steps-only|weight-only/);
+
+    // !오늘
+    const today = await loadToday(logs).handleToday('김해빛', { now: THURSDAY });
+    assert.match(today, /참여자: 2명/);
+});
+
+test('!오늘 says nobody has recorded yet when every document earned 0 points', async () => {
+    const message = await loadToday([
+        { userId: 'steps-only', date: '2026-12-03', ...STEPS_ONLY_LOG },
+        { userId: 'weight-only', date: '2026-12-03', ...WEIGHT_ONLY_LOG }
+    ]).handleToday('김해빛', { now: THURSDAY });
+    assert.match(message, /아직 오늘 기록이 없어요/);
+    assert.doesNotMatch(message, /참여자/);
 });
 
 test('if the hold list cannot be read the room still gets its numbers', async (t) => {

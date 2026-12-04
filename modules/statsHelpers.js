@@ -3,14 +3,21 @@
  * daily_logs 레코드의 카테고리 존재 여부 판단
  */
 
-// 앱 서버가 그날 기록에 매긴 결과(daily_logs.awardedPoints)를 먼저 본다. 걸음수 8,000보,
+// 앱 서버가 그날 기록에 매긴 결과(daily_logs.awardedPoints, 옛 기록은 awarded). 걸음수 8,000보,
 // Health Connect 로 들어온 수면, 마음 공유를 끈 회원의 감사일기처럼 사진·목록 없이 인정되는
-// 기록이 거기에만 남는다(habitschool functions/points-utils.js). 예전 기록에는 이 칸이 없을 수
-// 있어 사진·목록으로 보던 판정도 그대로 둔다 — 둘 중 하나면 기록한 날이다.
+// 기록이 거기에만 남는다(habitschool functions/points-utils.js).
+// 앱은 v627(2026-11-30)부터 '기록한 날 = 포인트 받은 날'이다. 그래서 맵이 있으면 그 분야 값만
+// 따른다 — 사진이 있어도 포인트가 없으면(그저께 이전 날짜에 올린 사진 등) 기록이 아니다.
+// 사진·목록으로 보는 판정은 맵이 없는 옛 기록에만 쓴다.
+function getAwardMap(record) {
+    return record?.awardedPoints || record?.awarded || null;
+}
+
+// habitschool functions/activity-days.js isActiveAward 와 같은 식을 분야 하나에 쓴다.
 function isAwarded(record, category) {
-    const awarded = record?.awardedPoints;
-    if (!awarded || typeof awarded !== 'object') return false;
-    return awarded[category] === true || Number(awarded[`${category}Points`]) > 0;
+    const awarded = getAwardMap(record);
+    if (!awarded) return false;
+    return awarded[category] === true || Number(awarded[`${category}Points`] || 0) > 0;
 }
 
 // Health Connect 밤잠: 캡처 사진 없이 기기가 넘긴 수면. 회원이 시간을 고쳤으면 기기 기록이 아니다.
@@ -22,15 +29,35 @@ function hasSyncedSleep(record) {
     return sync.wakeDate === record.date && hours > 0 && Number(mind.sleepHours) === hours;
 }
 
-const hasDiet = r => isAwarded(r, 'diet')
-    || !!(r.diet && (r.diet.breakfastUrl || r.diet.lunchUrl || r.diet.dinnerUrl || r.diet.snackUrl
-        || r.diet.meal5Url || r.diet.meal6Url));
-const hasExercise = r => isAwarded(r, 'exercise')
-    || !!(r.exercise && ((r.exercise.cardioList?.length > 0) || (r.exercise.strengthList?.length > 0)));
+const hasDiet = r => (getAwardMap(r)
+    ? isAwarded(r, 'diet')
+    : !!(r.diet && (r.diet.breakfastUrl || r.diet.lunchUrl || r.diet.dinnerUrl || r.diet.snackUrl
+        || r.diet.meal5Url || r.diet.meal6Url)));
+const hasExercise = r => (getAwardMap(r)
+    ? isAwarded(r, 'exercise')
+    : !!(r.exercise && ((r.exercise.cardioList?.length > 0) || (r.exercise.strengthList?.length > 0))));
+// 수면·감사·명상은 무엇을 남겼는지 세는 내용 집계라 포인트와 상관없이 본다.
 const hasSleep = r => !!r.sleepAndMind?.sleepImageUrl || hasSyncedSleep(r);
 const hasGratitude = r => !!r.sleepAndMind?.gratitude;
 const hasMeditation = r => !!r.sleepAndMind?.meditationDone;
-const hasMind = r => isAwarded(r, 'mind') || hasSleep(r) || hasMeditation(r) || hasGratitude(r);
+// 마음 분야는 맵이 있으면 마음 점수만 본다. 위 내용 집계를 더하면 포인트 없는 날이 마음 기록이 된다.
+const hasMind = r => (getAwardMap(r)
+    ? isAwarded(r, 'mind')
+    : hasSleep(r) || hasMeditation(r) || hasGratitude(r));
+
+/**
+ * 그날이 '기록한 날'인지. 앱 v627(2026-11-30) 대표 결정: 기록한 날은 포인트 받은 날 하나다
+ * (habitschool functions/activity-days.js isActiveLog 와 같은 식).
+ * 문서가 있는 것만으로는 세지 않는다. Health Connect 회원은 앱을 열기만 해도 걸음·워치 값이
+ * 오늘 문서로 저장되고(v507), 체중만 적은 날도 문서가 생긴다.
+ * 앱은 맵이 없는 문서를 세지 않지만, 봇은 맵이 생기기 전 옛 기록을 사진·목록으로 본다.
+ * 포인트는 트리거가 몇 초 뒤에 붙이므로 방금 저장한 기록이 잠깐 빠질 수 있다. 앱도 같다.
+ */
+function isActiveLog(log) {
+    if (!log) return false;
+    if (!getAwardMap(log)) return hasDiet(log) || hasExercise(log) || hasMind(log);
+    return isAwarded(log, 'diet') || isAwarded(log, 'exercise') || isAwarded(log, 'mind');
+}
 
 /**
  * KST 기준 오늘 날짜 문자열 (YYYY-MM-DD)
@@ -90,13 +117,14 @@ function progressBar(count, total = 7, barLength = 7) {
 /**
  * 연속 기록 일수(스트릭) 계산
  * 오늘 기록이 있으면 오늘부터, 없으면 어제부터 역산
+ * 기록한 날(isActiveLog)만 센다. 앱을 열기만 해서 자동 저장된 걸음 문서가 연속을 잇지 않게.
  * @param {Array} records - date 필드를 포함한 기록 배열
  * @returns {number} 연속 달성 일수
  */
 function calculateStreak(records, todayStr = getKstDateStr()) {
     if (!records || records.length === 0) return 0;
 
-    const recordDates = new Set(records.map(r => r.date));
+    const recordDates = new Set(records.filter(isActiveLog).map(r => r.date));
 
     // 오늘 기록이 없으면 어제부터 체크 (아직 기록 전인 경우 스트릭 유지)
     const startOffset = recordDates.has(todayStr) ? 0 : 1;
@@ -124,14 +152,20 @@ function calculateStreak(records, todayStr = getKstDateStr()) {
  * 어제보다 오래됐으면 끊긴 것이다(habitschool functions/streak-freshness.js 와 같은 규칙).
  * 해외 회원은 그곳 날짜로 기록해 lastLogDate 가 한국의 내일일 수 있어 "어제 이후"로 본다.
  *
- * 회원 문서를 못 읽었거나 lastLogDate 가 없으면 최근 기록으로 직접 센다. 이때는 읽어 온
+ * 회원 문서를 읽었는데 lastLogDate 가 비어 있으면 0 이다(streak-freshness.js resolveStoredStreak
+ * 과 같음). 언제 기록했는지 모르는 값을 살아 있다고 볼 근거가 없다. 문서가 없는 회원은 빈
+ * 문서({})로 넘긴다.
+ *
+ * 회원 문서를 못 읽었을 때(profile 이 null)만 최근 기록으로 직접 센다. 이때는 읽어 온
  * 기록 수가 상한이다.
  */
 function resolveStreak(profile, records, todayStr = getKstDateStr()) {
-    const lastLogDate = String(profile?.lastLogDate || '').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(lastLogDate)) {
+    if (!profile || typeof profile !== 'object') {
         return calculateStreak(records, todayStr);
     }
+
+    const lastLogDate = String(profile.lastLogDate || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lastLogDate)) return 0;
 
     const yesterday = new Date(`${todayStr}T12:00:00+09:00`);
     yesterday.setDate(yesterday.getDate() - 1);
@@ -148,6 +182,7 @@ module.exports = {
     hasGratitude,
     hasMeditation,
     hasMind,
+    isActiveLog,
     getKstDateStr,
     shiftDateStr,
     daysBetween,

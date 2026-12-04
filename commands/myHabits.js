@@ -68,7 +68,8 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     } catch (error) {
         console.warn('[MyHabits] Could not load the profile for the streak:', error.message);
     }
-    const streak = resolveStreak(profile, records, todayStr);
+    // 문서가 없으면(30일 보관 등) 빈 문서로 넘겨 0 이 된다. 기록으로 직접 세는 것은 읽기에 실패했을 때뿐이다.
+    const streak = resolveStreak(profileLoaded ? (profile || {}) : null, records, todayStr);
     // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 최신 기록을 보인다.
     const recentRecords = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
 

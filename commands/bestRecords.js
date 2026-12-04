@@ -161,5 +161,6 @@ module.exports = {
     resolveBestRecordsPeriod,
     getPreviousWeekRange,
     getPreviousMonthRange,
-    buildBestRecordsMessage
+    buildBestRecordsMessage,
+    sortLeaderboard
 };

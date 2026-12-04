@@ -5,7 +5,7 @@
 const admin = require('firebase-admin');
 const crypto = require('node:crypto');
 
-const { hasDiet, hasExercise, hasMind } = require('./statsHelpers');
+const { hasDiet, hasExercise, hasMind, isActiveLog } = require('./statsHelpers');
 const { DIET_SLOTS, DIET_SLOT_LABELS } = require('./dietGrades');
 const { buildHabitsSchoolInviteUrl, getHabitsSchoolGalleryUrl } = require('../utils/appLinks');
 
@@ -806,20 +806,6 @@ async function getUserProfile(googleUid) {
     }
 }
 
-async function getActiveUserCount(dateStr) {
-    const db = initAppFirebase();
-    if (!db) return 0;
-
-    try {
-        const logs = await loadRoomVisibleLogs(db, db.collection('daily_logs').where('date', '==', dateStr));
-        const uniqueUsers = new Set(logs.map((log) => log.userId));
-        return uniqueUsers.size;
-    } catch (error) {
-        console.error(`[AppFirebase] Failed to load active user count (date=${dateStr}):`, error.message);
-        throw new Error('앱 서버 연결에 일시적인 문제가 있어요. 잠시 후 다시 시도해 주세요.');
-    }
-}
-
 async function getWeeklyStats() {
     const db = initAppFirebase();
     if (!db) return null;
@@ -834,16 +820,20 @@ async function getWeeklyStats() {
         }
 
         const allLogs = await loadRoomVisibleLogs(db, db.collection('daily_logs').where('date', 'in', dates));
+        // 참여자·총 기록·일별 추이는 기록한 날(포인트 받은 날, 앱 v627)만 센다. 앱을 열기만 해서
+        // 저장된 걸음 문서나 체중만 적은 문서가 참여로 잡혔다. 분야별 건수는 hasDiet 등이 이미
+        // 포인트를 따르므로 그대로 둔다.
+        const activeLogs = allLogs.filter(isActiveLog);
 
         return {
-            totalRecords: allLogs.length,
-            uniqueUsers: new Set(allLogs.map((log) => log.userId)).size,
+            totalRecords: activeLogs.length,
+            uniqueUsers: new Set(activeLogs.map((log) => log.userId)).size,
             dietCount: allLogs.filter(hasDiet).length,
             exerciseCount: allLogs.filter(hasExercise).length,
             mindCount: allLogs.filter(hasMind).length,
             dates,
             dailyBreakdown: dates.map((date) => {
-                const dayLogs = allLogs.filter((log) => log.date === date);
+                const dayLogs = activeLogs.filter((log) => log.date === date);
                 return {
                     date,
                     total: dayLogs.length,
@@ -1351,7 +1341,6 @@ module.exports = {
     getUserProfile,
     getUserProfilesByIds,
     getLatestMiningRate,
-    getActiveUserCount,
     getWeeklyStats,
     getWeeklyLeaderboard,
     getLeaderboardByDateRange,

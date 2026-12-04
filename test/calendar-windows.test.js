@@ -79,8 +79,8 @@ test('the window is calendar days ending today, across month ends', () => {
     // 같은 날 문서가 둘이어도 하루다.
     assert.equal(countDays(days([TODAY, TODAY], DIET_DAY), () => true), 1);
 
-    // 연속 기록도 주입한 오늘을 기준으로 센다.
-    assert.equal(calculateStreak(days(['2026-12-01', '2026-12-02']), TODAY), 2);
+    // 연속 기록도 주입한 오늘을 기준으로 센다. 포인트 받은 날만 기록한 날이다(앱 v627).
+    assert.equal(calculateStreak(days(['2026-12-01', '2026-12-02'], DIET_DAY), TODAY), 2);
 });
 
 test('!주간 compares the last 7 days with the 7 days before them', async () => {

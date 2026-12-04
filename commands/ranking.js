@@ -6,6 +6,7 @@
 const { getWeeklyLeaderboard } = require('../modules/appFirebase');
 const { loadLeaderboardLabels } = require('../modules/leaderboardLabels');
 const { getKstDateStr } = require('../modules/statsHelpers');
+const { sortLeaderboard } = require('./bestRecords');
 
 let rankingCache = null;
 let rankingCacheTime = 0;
@@ -28,11 +29,14 @@ async function handleRanking() {
         }
     }
 
-    if (!leaderboard || leaderboard.length === 0) {
+    // 0점 회원은 순위·인원·평균에 넣지 않는다(주간·월간 베스트와 같은 기준). 앱을 열기만 해서
+    // 걸음만 저장된 회원이나 체중만 적은 회원이 '참여'로 잡혀 인원은 늘고 평균은 내려갔다.
+    const sorted = sortLeaderboard(leaderboard || []);
+
+    if (sorted.length === 0) {
         return `이번 주에는 아직 기록이 없어요.\n\n앱에서 식단, 운동, 마음 기록을 남기면 순위가 집계돼요.\n지금 바로 해빛스쿨 앱을 열어볼까요?`;
     }
 
-    const sorted = [...leaderboard].sort((a, b) => b.score - a.score);
     const visibleEntries = sorted.slice(0, 10);
     const uidToName = await loadLeaderboardLabels(visibleEntries);
     const medals = ['🥇', '🥈', '🥉'];

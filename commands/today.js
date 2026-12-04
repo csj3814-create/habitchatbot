@@ -4,7 +4,15 @@
  */
 
 const { getGalleryByDate } = require('../modules/appFirebase');
-const { hasDiet, hasExercise, hasSleep, hasGratitude, hasMeditation, getKstDateStr } = require('../modules/statsHelpers');
+const {
+    hasDiet,
+    hasExercise,
+    hasSleep,
+    hasGratitude,
+    hasMeditation,
+    isActiveLog,
+    getKstDateStr
+} = require('../modules/statsHelpers');
 const { handleBestRecords } = require('./bestRecords');
 const { handleYoutubeRecommendation } = require('./youtubeRecommendation');
 
@@ -71,7 +79,9 @@ async function handleToday(sender, options = {}) {
 
     let logs;
     try {
-        logs = await getGalleryByDate(dateStr);
+        // 기록한 날 = 포인트 받은 날(앱 v627). 앱을 열기만 해서 저장된 걸음·워치 문서나
+        // 체중만 적은 문서는 참여자로도, 빈 화면 판정에도 세지 않는다.
+        logs = (await getGalleryByDate(dateStr)).filter(isActiveLog);
     } catch (e) {
         return `⚠️ ${e.message}`;
     }
