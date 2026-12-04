@@ -659,3 +659,158 @@ test('kakao routes YouTube recommendation commands without habit logging or Gemi
     assert.equal(recommendationCalls, 1);
     assert.equal(response.json.template.outputs[0].simpleText.text, 'YOUTUBE_RECOMMENDATION');
 });
+
+// ── 카카오 경로 Gemini 타임아웃·콜백 주소 검증 ──
+// 예전에는 Gemini 가 멈추면 회원이 아무 답도 받지 못했고, 본문의 callbackUrl 로 검증 없이 POST 했다.
+// /api/chat 은 인증이 없어(D6) 누구나 서버가 임의 주소(내부 주소 포함)로 요청을 보내게 만들 수 있었다.
+const KAKAO_CALLBACK_URL = 'https://callback.kakao.com/v1/reply/one-time-token';
+const TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요. 잠시 뒤 다시 질문해 주세요.';
+
+function loadKakaoAiRouter({ sendMessage, geminiTimeouts, callbackPosts = [] }) {
+    const { createKakaoRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'kakao.js'),
+        {
+            'axios': {
+                get: async () => {
+                    throw new Error('no image in these tests');
+                },
+                post: async (url, payload, options) => {
+                    callbackPosts.push({ url, payload, options });
+                    return { status: 200 };
+                }
+            },
+            '../utils/kakaoTemplate': {
+                buildKakaoResponse: (text) => ({ template: { outputs: [{ simpleText: { text } }] } }),
+                buildKakaoGuideResponse: (text) => ({ template: { outputs: [{ simpleText: { text } }] } }),
+                buildKakaoAppCardResponse: () => ({ template: { outputs: [] } }),
+                buildKakaoConnectCardResponse: () => ({ template: { outputs: [] } })
+            },
+            '../utils/videoCatalog': { renderCoachReply: (text) => text }
+        }
+    );
+
+    return createKakaoRouter({
+        db: {},
+        getChatSession: () => ({ sendMessage }),
+        checkAndLogHabits: async () => {},
+        isAllowedImageUrl: () => false,
+        geminiTimeouts
+    });
+}
+
+function aiBody(callbackUrl) {
+    const body = buildKakaoBody('!오늘 점심 뭐 먹을까요');
+    if (callbackUrl !== undefined) body.userRequest.callbackUrl = callbackUrl;
+    return body;
+}
+
+function neverAnswers(calls) {
+    return (prompt, options) => {
+        calls.push(options);
+        return new Promise(() => {});
+    };
+}
+
+async function waitFor(check, timeoutMs = 2000) {
+    const startedAt = Date.now();
+    while (!check()) {
+        if (Date.now() - startedAt > timeoutMs) throw new Error('timed out waiting');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+}
+
+test('a Gemini call that never ends still gets the 1:1 member an answer in time', async () => {
+    const calls = [];
+    const router = loadKakaoAiRouter({ sendMessage: neverAnswers(calls), geminiTimeouts: { sync: 50 } });
+
+    const startedAt = Date.now();
+    const response = await postJsonToRouter(router, aiBody());
+
+    assert.equal(response.status, 200);
+    assert.equal(response.json.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
+    assert.ok(Date.now() - startedAt < 2000, 'answered long before the 5-second Kakao limit');
+    // SDK 에도 같은 시간을 넘겨 멈춘 요청 자체를 끊는다.
+    assert.equal(calls[0].timeout, 50);
+});
+
+test('a Gemini call that never ends still posts an answer to the Kakao callback', async () => {
+    const calls = [];
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        sendMessage: neverAnswers(calls),
+        geminiTimeouts: { callback: 50 },
+        callbackPosts
+    });
+
+    const response = await postJsonToRouter(router, aiBody(KAKAO_CALLBACK_URL));
+    assert.equal(response.json.useCallback, true);
+
+    await waitFor(() => callbackPosts.length > 0);
+    assert.equal(callbackPosts.length, 1);
+    assert.equal(callbackPosts[0].url, KAKAO_CALLBACK_URL);
+    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
+    assert.equal(callbackPosts[0].options.maxRedirects, 0);
+    assert.equal(calls[0].timeout, 50);
+});
+
+test('the Kakao paths give Gemini about 4 seconds inline and 45 seconds behind a callback', async () => {
+    const calls = [];
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        sendMessage: async (prompt, options) => {
+            calls.push(options);
+            return { response: { text: () => 'AI' } };
+        },
+        callbackPosts
+    });
+
+    const inline = await postJsonToRouter(router, aiBody());
+    assert.equal(inline.json.template.outputs[0].simpleText.text, 'AI');
+    assert.equal(calls[0].timeout, 4000);
+
+    await postJsonToRouter(router, aiBody(KAKAO_CALLBACK_URL));
+    await waitFor(() => callbackPosts.length > 0);
+    assert.equal(calls[1].timeout, 45000);
+    assert.equal(callbackPosts[0].url, KAKAO_CALLBACK_URL);
+    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, 'AI');
+});
+
+test('only https addresses on Kakao’s own domain are accepted as callbacks', () => {
+    const { isAllowedKakaoCallbackUrl } = require('../routes/kakao');
+
+    assert.equal(isAllowedKakaoCallbackUrl(KAKAO_CALLBACK_URL), true);
+    assert.equal(isAllowedKakaoCallbackUrl('https://kakao.com/callback/abc'), true);
+    assert.equal(isAllowedKakaoCallbackUrl('https://CALLBACK.Kakao.com/abc'), true);
+
+    for (const forged of [
+        'http://callback.kakao.com/v1/reply/abc', // https 만
+        'https://callback.kakao.com:8443/abc', // 기본 포트만
+        'https://user:pass@callback.kakao.com/abc',
+        'https://kakao.com.attacker.example/abc', // 이름만 비슷한 다른 도메인
+        'https://evilkakao.com/abc',
+        'https://169.254.169.254/latest/meta-data/',
+        'http://localhost:3000/api/messengerbot',
+        'https://127.0.0.1/abc',
+        'not a url',
+        '',
+        undefined
+    ]) {
+        assert.equal(isAllowedKakaoCallbackUrl(forged), false, String(forged));
+    }
+});
+
+test('a forged callbackUrl is never posted to; the member is answered inline instead', async () => {
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        sendMessage: async () => ({ response: { text: () => 'AI' } }),
+        callbackPosts
+    });
+
+    const response = await postJsonToRouter(router, aiBody('http://169.254.169.254/latest/meta-data/'));
+
+    assert.equal(response.status, 200);
+    assert.notEqual(response.json.useCallback, true);
+    assert.equal(response.json.template.outputs[0].simpleText.text, 'AI');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(callbackPosts.length, 0);
+});

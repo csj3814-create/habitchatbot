@@ -4,6 +4,7 @@
 
 const { Router } = require('express');
 const axios = require('axios');
+const { GoogleGenerativeAIAbortError } = require('@google/generative-ai');
 const { buildStudentAddressPrompt } = require('../utils/addressing');
 
 const {
@@ -78,8 +79,70 @@ function delay(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedImageUrl }) {
+// 카카오는 스킬 응답을 5초까지 기다린다. 콜백이 없으면 Gemini 답이 그 안에 끝나야 하므로 앞 처리 몫을 남긴다.
+const SYNC_GEMINI_TIMEOUT_MS = 4000;
+// 콜백 URL 은 5분 동안 한 번만 쓸 수 있다(카카오 AI 챗봇 콜백 가이드). Gemini 가 멈춰도 그 안에 답을 보낸다.
+const CALLBACK_GEMINI_TIMEOUT_MS = 45000;
+const GEMINI_TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요. 잠시 뒤 다시 질문해 주세요.';
+
+class GeminiTimeoutError extends Error {}
+
+function isGeminiTimeout(error) {
+    return error instanceof GeminiTimeoutError || error instanceof GoogleGenerativeAIAbortError;
+}
+
+/**
+ * SDK 의 timeout 은 Gemini 요청 자체를 끊는다. 같은 세션은 앞 요청이 끝나야 다음을 보내고 그 기다림은 SDK
+ * 타이머에 들어가지 않으므로, 여기 타이머로 정한 시간 안에 끝나는 것을 보장한다.
+ */
+async function sendWithTimeout(chatSession, prompt, timeoutMs) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new GeminiTimeoutError(`Gemini timed out after ${timeoutMs}ms`)), timeoutMs);
+    });
+    try {
+        return await Promise.race([chatSession.sendMessage(prompt, { timeout: timeoutMs }), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * 콜백 답을 POST 해도 되는 주소인지. /api/chat 본문은 인증이 없어 아무 주소나 넣을 수 있다(내부 주소로 서버가
+ * 요청을 보내게 만들 수 있다). 카카오 문서는 콜백 호스트를 밝히지 않으므로, 운영 로그로 확인하기 전까지는
+ * 카카오 도메인(kakao.com 과 그 하위)의 기본 포트 https 주소만 받는다.
+ */
+function isAllowedKakaoCallbackUrl(value) {
+    let url;
+    try {
+        url = new URL(String(value || ''));
+    } catch (_) {
+        return false;
+    }
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:'
+        && !url.username
+        && !url.password
+        && url.port === ''
+        && (host === 'kakao.com' || host.endsWith('.kakao.com'));
+}
+
+function describeUrlHost(value) {
+    try {
+        return new URL(String(value)).hostname || '(none)';
+    } catch (_) {
+        return '(invalid)';
+    }
+}
+
+// 허용한 카카오 주소라도 다른 곳으로 넘겨 보내지 않는다.
+const CALLBACK_POST_OPTIONS = { timeout: 5000, maxRedirects: 0 };
+
+function createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedImageUrl, geminiTimeouts = {} }) {
     const router = Router();
+    // geminiTimeouts 는 테스트가 끝나지 않는 Gemini 를 짧게 기다리려고 넘긴다. 운영에서는 위 기본값.
+    const syncTimeoutMs = geminiTimeouts.sync ?? SYNC_GEMINI_TIMEOUT_MS;
+    const callbackTimeoutMs = geminiTimeouts.callback ?? CALLBACK_GEMINI_TIMEOUT_MS;
 
     router.post('/', async (req, res) => {
         const userMessage = req.body.userRequest?.utterance || '';
@@ -255,7 +318,13 @@ ${buildStudentAddressPrompt(user.displayName)}
         await checkAndLogHabits(user.userId, actualQuestion);
         const chatSession = getChatSession(`kakao:${user.userId}`);
 
-        if (callbackUrl) {
+        // 허용하지 않은 주소면 콜백을 쓰지 않고 아래에서 바로 답한다. 주소 전체(일회용 토큰)가 아니라 호스트만 남긴다.
+        const useCallback = Boolean(callbackUrl) && isAllowedKakaoCallbackUrl(callbackUrl);
+        if (callbackUrl && !useCallback) {
+            console.warn(`[Kakao] Ignored a callbackUrl outside the allowlist (host: ${describeUrlHost(callbackUrl)})`);
+        }
+
+        if (useCallback) {
             res.status(200).json({
                 version: '2.0',
                 useCallback: true,
@@ -293,18 +362,29 @@ ${buildStudentAddressPrompt(user.displayName)}
                         }
                     }
 
-                    const result = await chatSession.sendMessage(promptParts);
+                    const result = await sendWithTimeout(chatSession, promptParts, callbackTimeoutMs);
                     const callbackResponse = buildKakaoResponse(renderCoachReply(sanitizeModelText(result.response.text())));
-                    await axios.post(callbackUrl, callbackResponse, { timeout: 5000 });
+                    await axios.post(callbackUrl, callbackResponse, CALLBACK_POST_OPTIONS);
                 } catch (error) {
-                    console.error('Error in background Kakao processing:', error);
+                    const timedOut = isGeminiTimeout(error);
+                    if (timedOut) {
+                        console.warn(`[Kakao] Gemini timed out after ${callbackTimeoutMs}ms (callback)`);
+                    } else {
+                        console.error('Error in background Kakao processing:', error);
+                    }
                     try {
                         await axios.post(callbackUrl, {
                             version: '2.0',
                             template: {
-                                outputs: [{ simpleText: { text: '죄송해요. 일시적인 오류가 발생했어요. 다시 한 번 물어봐 주세요.' } }]
+                                outputs: [{
+                                    simpleText: {
+                                        text: timedOut
+                                            ? GEMINI_TIMEOUT_REPLY
+                                            : '죄송해요. 일시적인 오류가 발생했어요. 다시 한 번 물어봐 주세요.'
+                                    }
+                                }]
                             }
-                        }, { timeout: 5000 });
+                        }, CALLBACK_POST_OPTIONS);
                     } catch (_) {
                         // ignore final callback failure
                     }
@@ -315,9 +395,16 @@ ${buildStudentAddressPrompt(user.displayName)}
         }
 
         try {
-            const result = await chatSession.sendMessage(promptWithContext);
+            const result = await sendWithTimeout(chatSession, promptWithContext, syncTimeoutMs);
             return res.status(200).json(buildKakaoResponse(renderCoachReply(sanitizeModelText(result.response.text()))));
         } catch (error) {
+            if (isGeminiTimeout(error)) {
+                console.warn(`[Kakao] Gemini timed out after ${syncTimeoutMs}ms`);
+                return res.status(200).json({
+                    version: '2.0',
+                    template: { outputs: [{ simpleText: { text: GEMINI_TIMEOUT_REPLY } }] }
+                });
+            }
             console.error('Error handling Kakao chat request:', error);
             return res.status(200).json({
                 version: '2.0',
@@ -331,4 +418,4 @@ ${buildStudentAddressPrompt(user.displayName)}
     return router;
 }
 
-module.exports = { createKakaoRouter };
+module.exports = { createKakaoRouter, isAllowedKakaoCallbackUrl };
