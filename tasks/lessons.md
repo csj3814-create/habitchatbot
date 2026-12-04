@@ -247,9 +247,10 @@
 - Rule: 챗봇 세션에서 앱 변화를 점검하면 항목마다 "앱 변화(버전) → 챗봇에서 생기는 문제 → 챗봇 변경"으로 쓰고, 문서 제목에도 그 범위를 적는다.
 - Rule: 점검 중 나온 앱 저장소 일은 챗봇 계획에 섞지 않고, 해빛스쿨 세션에 넘길 전달 문서로 따로 만든다. 앱 저장소에는 직접 쓰지 않는다(다른 세션이 작업 중일 수 있다).
 
-### 리뷰 에이전트에게는 체크아웃을 바꾸지 말라고 먼저 적는다
-- 실수: 1차 리뷰 워크플로에서 한 에이전트가 옛 코드를 보려고 사용자 저장소에서 `git checkout main` 을 실행했다. 커밋은 무사했지만 브랜치가 바뀐 채로 남았다.
-- Rule: 리뷰·검증 에이전트 프롬프트 첫머리에 "checkout/switch/stash/reset/restore/add/commit 금지, 저장소 안 파일 쓰기 금지, 옛 버전은 `git show <rev>:<path>`, 실험은 스크래치 폴더 복사본에서"를 적는다. 끝나면 `git status`·`git branch --show-current` 로 확인한다.
+### 이 폴더의 체크아웃은 밖에서 main 으로 바뀐다. 브랜치 작업은 worktree 에서 한다
+- 실수: 1차 리뷰 중 브랜치가 main 으로 바뀐 것을 리뷰 에이전트 탓으로 적었다. 그 뒤로도 reflog 에 `checkout: moving from <branch> to main`(07:55, 08:51, 08:59)과 `main to main` 이 내가 아무것도 하지 않을 때 찍혔다. 브랜치를 만들거나 커밋한 지 1분 안팎에 일어난다. Phase 2 1차 구현 때는 이 때문에 에이전트들이 커밋하지 못하고 작업을 작업 사본에 남겼다(한 에이전트는 따로 클론해서 커밋).
+- Rule: 이 저장소에서 main 이 아닌 브랜치로 일할 때는 메인 폴더에서 브랜치를 바꾸지 말고 `git worktree add .claude/worktrees/<branch> <branch>` 로 따로 연다(node_modules 는 PowerShell `New-Item -ItemType Junction` 으로 연결). 메인 폴더는 main 그대로 둔다.
+- Rule: 에이전트 프롬프트에는 작업할 worktree 경로를 적고, 시작할 때 `git branch --show-current` 가 기대와 다르면 커밋하지 말고 패치와 커밋 메시지를 스크래치에 남기라고 적는다(이번에 그렇게 해서 잃은 것이 없었다). 리뷰·검증 에이전트에게는 여전히 checkout/switch/stash/reset/restore/add/commit 과 저장소 쓰기를 금지한다.
 
 ### 이 저장소 작업 사본은 CRLF 일 수 있다. 스크립트 치환 전에 줄 끝을 맞춘다
 - 실수: Node 스크립트로 여러 줄 문자열을 치환하려다 파일이 CRLF 라 일치하지 않았고, 고치려고 `node -e` 안에 `\r\n` 을 넣었다가 셸 이스케이프로 스크립트가 깨졌다.
