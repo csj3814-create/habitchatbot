@@ -874,11 +874,21 @@ function buildLeaderboardFromRecords(records) {
                 mind: 0,
                 totalRecords: 0,
                 activeDates: new Set(),
-                displayName: ''
+                displayName: '',
+                latestDate: null,
+                latestRecordHidesIdentity: false
             };
         }
 
         const entry = userScores[uid];
+
+        // 회원 단위 공개 설정이 없는 회원은 최신 기록의 이름 숨김을 따른다(leaderboardLabels hidesIdentity).
+        const recordDate = String(record.date || '');
+        if (entry.latestDate === null || recordDate > entry.latestDate) {
+            entry.latestDate = recordDate;
+            entry.latestRecordHidesIdentity = record.shareSettings?.hideIdentity === true;
+        }
+
         const hasDietRecord = hasDiet(record);
         const hasExerciseRecord = hasExercise(record);
         const hasMindRecord = hasMind(record);
@@ -917,38 +927,52 @@ function buildLeaderboardFromRecords(records) {
         totalRecords: entry.totalRecords,
         totalActivities: entry.diet + entry.exercise + entry.mind,
         email: entry.email || '',
+        latestRecordHidesIdentity: entry.latestRecordHidesIdentity,
         score: Math.round((entry.diet * 1 + entry.exercise * 1.5 + entry.mind) * 10) / 10
     }));
 }
 
+/**
+ * 회원 문서 여러 개를 문서마다 따로 읽는다.
+ *
+ * 순위 이름표는 이 문서의 이름 숨김(settings.shareSettings.hideIdentity)을 본다. 못 읽은 회원을
+ * '문서 없음'과 같게 다루면 숨긴 이름이 단톡방에 나가므로, 못 읽은 uid 는 failedUids 로 따로 돌려준다.
+ * 한 문서가 실패해도 나머지는 그대로 쓴다. 앱 DB 연결이 없으면 모두 못 읽은 것으로 본다.
+ *
+ * @returns {Promise<{profiles: Object<string, object>, failedUids: Set<string>}>}
+ *   profiles 에는 있는 문서만, failedUids 에는 읽다 실패한 uid 만 들어 있다.
+ */
 async function getUserProfilesByIds(uids = []) {
-    const db = initAppFirebase();
-    if (!db) return {};
-
     const uniqueUids = [...new Set(uids.map((uid) => trimText(uid)).filter(Boolean))];
-    if (uniqueUids.length === 0) {
-        return {};
+    const db = initAppFirebase();
+    if (!db) return { profiles: {}, failedUids: new Set(uniqueUids) };
+
+    const results = await Promise.allSettled(uniqueUids.map(async (uid) => {
+        const docRef = await db.collection('users').doc(uid).get();
+        return docRef.exists ? { id: docRef.id, ...docRef.data() } : null;
+    }));
+
+    const profiles = {};
+    const failedUids = new Set();
+    let firstError = null;
+    results.forEach((result, index) => {
+        const uid = uniqueUids[index];
+        if (result.status === 'rejected') {
+            failedUids.add(uid);
+            firstError = firstError || result.reason;
+        } else if (result.value) {
+            profiles[uid] = result.value;
+        }
+    });
+
+    if (failedUids.size > 0) {
+        console.warn(
+            `[AppFirebase] Could not load ${failedUids.size} of ${uniqueUids.length} user profiles:`,
+            firstError?.message || firstError
+        );
     }
 
-    try {
-        const pairs = await Promise.all(uniqueUids.map(async (uid) => {
-            const docRef = await db.collection('users').doc(uid).get();
-            if (!docRef.exists) {
-                return [uid, null];
-            }
-            return [uid, { id: docRef.id, ...docRef.data() }];
-        }));
-
-        return pairs.reduce((profiles, [uid, profile]) => {
-            if (profile) {
-                profiles[uid] = profile;
-            }
-            return profiles;
-        }, {});
-    } catch (error) {
-        console.error('[AppFirebase] Failed to load user profiles:', error.message);
-        return {};
-    }
+    return { profiles, failedUids };
 }
 
 async function getWeeklyLeaderboard() {

@@ -114,11 +114,26 @@ function withDisplayBadge(label, profile) {
 // 단톡방 순위도 같게 한다.
 const ANONYMOUS_LABEL = '익명 학생';
 
-function hidesIdentity(profile) {
-    return profile?.settings?.shareSettings?.hideIdentity === true;
+// 회원 단위 설정이 있으면 그것만 본다 — 옛 기록에 남은 플래그로 회원이 고른 '보이기'를 뒤집지 않는다.
+// 회원 단위 설정이 없는 회원(v607 뒤로 설정을 저장한 적 없음)은 앱 갤러리처럼 기록의 설정을 따르되,
+// 지금의 선택에 가장 가까운 최신 기록을 본다(entry.latestRecordHidesIdentity, buildLeaderboardFromRecords).
+function hidesIdentity(profile, entry) {
+    const accountSettings = profile?.settings?.shareSettings;
+    if (accountSettings && typeof accountSettings === 'object') {
+        return accountSettings.hideIdentity === true;
+    }
+    return entry?.latestRecordHidesIdentity === true;
 }
 
-async function loadLeaderboardLabels(entries = []) {
+/**
+ * 순위에 쓸 uid → 이름표.
+ *
+ * 회원 문서를 못 읽은 uid 는 이름을 숨겼는지 알 수 없다. 단톡방에 한 번 나간 이름은 되돌릴 수 없으니
+ * 배지 없이 「익명 학생」으로 둔다(매핑 닉네임·계정 메일·옛 기록의 이름으로 채우지 않는다).
+ * keepNameOnReadFailure: 본인에게 답하는 !내습관용. 못 읽은 uid 를 결과에서 빼서, 부른 쪽이
+ * 이미 가진 이름(보낸 사람의 대화명)을 그대로 쓰게 한다.
+ */
+async function loadLeaderboardLabels(entries = [], { keepNameOnReadFailure = false } = {}) {
     const entryByUid = {};
     const uids = [];
 
@@ -150,9 +165,22 @@ async function loadLeaderboardLabels(entries = []) {
         }
     });
 
-    const profiles = await getUserProfilesByIds(uids);
+    let profiles = {};
+    let failedUids = new Set(uids);
+    try {
+        ({ profiles, failedUids } = await getUserProfilesByIds(uids));
+    } catch (error) {
+        console.warn('[LeaderboardLabels] Failed to load profiles:', error.message);
+    }
+
     return uids.reduce((labels, uid) => {
-        if (hidesIdentity(profiles[uid])) {
+        if (failedUids.has(uid)) {
+            if (!keepNameOnReadFailure) {
+                labels[uid] = ANONYMOUS_LABEL;
+            }
+            return labels;
+        }
+        if (hidesIdentity(profiles[uid], entryByUid[uid])) {
             labels[uid] = ANONYMOUS_LABEL;
             return labels;
         }

@@ -47,19 +47,22 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         return buildUnlinkedMessage(user);
     }
 
-    const labels = await loadLeaderboardLabels([{
-        uid: mapping.googleUid,
-        displayName,
-        email: mapping.googleEmail
-    }]);
-    displayName = labels[mapping.googleUid] || displayName;
-
     let records;
     try {
         records = await getUserRecords(mapping.googleUid, 30);
     } catch (error) {
         return `오류: ${error.message}`;
     }
+
+    // 이름 숨김은 순위와 같은 규칙(회원 설정, 없으면 최신 기록)으로 본다.
+    // 회원 문서를 못 읽으면 보낸 사람의 대화명을 그대로 쓴다 — 방에 이미 보이는 이름이다.
+    const labels = await loadLeaderboardLabels([{
+        uid: mapping.googleUid,
+        displayName,
+        email: mapping.googleEmail,
+        latestRecordHidesIdentity: records[records.length - 1]?.shareSettings?.hideIdentity === true
+    }], { keepNameOnReadFailure: true });
+    displayName = labels[mapping.googleUid] || displayName;
 
     if (records.length === 0) {
         return `${displayName}님은 최근 기록이 아직 없어요.\n해빛스쿨 앱에 오늘 기록을 남기고 다시 확인해 보세요.`;

@@ -783,14 +783,17 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
                 getUserProfilesByIds: async (uids) => {
                     assert.deepEqual(uids, ['profile-uid', 'mapping-uid', 'email-uid', 'fallback-uid']);
                     return {
-                        'profile-uid': {
-                            customDisplayName: '프로필이름',
-                            email: 'profile@example.com'
+                        profiles: {
+                            'profile-uid': {
+                                customDisplayName: '프로필이름',
+                                email: 'profile@example.com'
+                            },
+                            'email-uid': {
+                                displayName: '사용자',
+                                email: 'emailuser@example.com'
+                            }
                         },
-                        'email-uid': {
-                            displayName: '사용자',
-                            email: 'emailuser@example.com'
-                        }
+                        failedUids: new Set()
                     };
                 }
             },
@@ -882,7 +885,8 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
                     assert.deepEqual(entries, [{
                         uid: 'app-user-1',
                         displayName: '사용자',
-                        email: 'routine@example.com'
+                        email: 'routine@example.com',
+                        latestRecordHidesIdentity: false
                     }]);
                     return { 'app-user-1': '계정 routine' };
                 }
