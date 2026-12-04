@@ -109,3 +109,72 @@ test('the coach asks for the pinned model without thinking tokens', () => {
     // gemini-3 계열은 thinkingBudget 0 을 400으로 거부한다.
     assert.deepEqual(model.generationConfig.thinkingConfig, { thinkingLevel: 'minimal' });
 });
+
+// B2: 회원이 자주 묻는 '하루 몇 점', '워치 달리기도 돼요', '마음 공유 끄면 감사 포인트 없어요',
+// '코칭이 왜 안 열려요'에 답할 근거. 숫자는 앱 코드 상수와 같아야 한다(출처는 utils/gemini.js 주석).
+test('system instruction states the daily point rules from the app code', () => {
+    assert.match(SYSTEM_INSTRUCTION, /하루 최대 80P\(식단 30P, 운동 30P, 마음 20P\)/);
+    assert.match(SYSTEM_INSTRUCTION, /오늘과 어제 날짜 기록만 포인트/);
+    // '6장까지'만 적혀 있으면 6×10P로 읽힌다. 6칸을 말하는 문장에 3장 상한이 같이 있어야 한다.
+    const sentences = SYSTEM_INSTRUCTION.split(/(?<=[.!?요])\s+|\n/);
+    const slotSentences = sentences.filter((sentence) => /6[칸장]/.test(sentence));
+    assert.ok(slotSentences.length > 0);
+    for (const sentence of slotSentences) {
+        assert.match(sentence, /포인트는 3장까지 10P씩/, sentence);
+    }
+    assert.match(SYSTEM_INSTRUCTION, /워치 운동\(10분 이상\)/);
+    assert.match(SYSTEM_INSTRUCTION, /걸음수 8,000보 이상/);
+    assert.match(SYSTEM_INSTRUCTION, /첫 건 10P, 둘째 건 5P/);
+    assert.match(SYSTEM_INSTRUCTION, /수면 사진이나 워치 수면, 둘 다 있어도 한 번/);
+    assert.match(SYSTEM_INSTRUCTION, /마음 공유를 꺼도 감사일기를 쓰면 10P/);
+});
+
+test('system instruction knows the coaching condition, feature badges and the 런비커스 app', () => {
+    assert.match(SYSTEM_INSTRUCTION, /최근 4주 중 기록한 날\(포인트를 받은 날\)이 7일 이상/);
+    assert.match(SYSTEM_INSTRUCTION, /첫걸음 배지는 기록 3일, 무료/);
+    assert.match(SYSTEM_INSTRUCTION, /습관 배지는 기록 7일, 100P/);
+    assert.match(SYSTEM_INSTRUCTION, /2주 배지는 기록 14일, 200P/);
+    assert.match(SYSTEM_INSTRUCTION, /런비커스 모임 14번을 채우거나 4주가 끝나야/);
+    // 주간 미션은 앱 v601에서 없어졌다. 마일스톤 표도 넣지 않기로 했다.
+    assert.doesNotMatch(SYSTEM_INSTRUCTION, /주간 미션/);
+    assert.doesNotMatch(SYSTEM_INSTRUCTION, /마일스톤/);
+});
+
+// C1: 앱 4주 코칭 AI 의 '진단·약 이야기 금지'와 진료 권유 기준(habitschool functions/monthly-coaching.js)을
+// 봇에도 둔다. 저혈당은 앱에 없는 봇 자체 안전선이고, 다른 모든 규칙보다 앞서는 응급 블록 안에 있어야 한다.
+test('the medical safety block follows the emergency block and the emergency block covers hypoglycemia', () => {
+    const emergencyStart = SYSTEM_INSTRUCTION.indexOf('[응급 증상 대응');
+    const safetyStart = SYSTEM_INSTRUCTION.indexOf('[의료 안전선');
+    const coachingStart = SYSTEM_INSTRUCTION.indexOf('[전문 코칭 분야');
+    assert.ok(emergencyStart > -1 && safetyStart > emergencyStart && coachingStart > safetyStart);
+
+    const emergency = SYSTEM_INSTRUCTION.slice(emergencyStart, safetyStart);
+    const hypoglycemia = emergency.split('\n').find((line) => line.startsWith('저혈당 의심'));
+    assert.ok(hypoglycemia, 'hypoglycemia line inside the emergency block');
+    assert.match(hypoglycemia, /당뇨약이나 인슐린/);
+    assert.match(hypoglycemia, /삼킬 수 있으면 지금 바로 당분/);
+    assert.match(hypoglycemia, /15분 뒤에 다시 확인/);
+    assert.match(hypoglycemia, /삼키지 못하거나[^.]*119/);
+    assert.match(hypoglycemia, /삼키지 못하거나 의식이 흐린 사람의 입에는 음식이나 물을 넣지 마세요/);
+
+    const safety = SYSTEM_INSTRUCTION.slice(safetyStart, coachingStart);
+    assert.match(safety, /진단하지 마세요/);
+    assert.match(safety, /약을 시작하거나 끊거나 용량을 바꾸라고 권하지 마세요/);
+    assert.match(safety, /담당 의사/);
+    assert.match(safety, /한두 번 잰 혈당·혈압·체중으로 좋아졌다·나빠졌다고 말하지 마세요/);
+    assert.match(safety, /공복혈당 126 이상, 혈압 140\/90 이상이거나, 수면 5시간 미만/);
+    assert.match(safety, /결과지 사진이 오면 수치를 읽거나 해석하지 마세요/);
+    assert.match(safety, /혈액검사 결과지 분석/);
+});
+
+// D4: 검색 그라운딩 결과는 물은 사람에게만, Search Suggestion 과 함께, 고치지 않고 보여야 한다(약관).
+// 봇은 답을 200명 방에 잘라서 올리므로 도구를 아예 끈다.
+test('the coach has no Google Search grounding and sends weather questions to a weather app', () => {
+    const { createGeminiManager } = require('../utils/gemini');
+    const { model } = createGeminiManager();
+
+    assert.ok(!model.tools || model.tools.length === 0, JSON.stringify(model.tools));
+    assert.doesNotMatch(SYSTEM_INSTRUCTION, /구글 검색|검색 도구|googleSearch/);
+    assert.match(SYSTEM_INSTRUCTION, /날씨 앱으로 날씨와 미세먼지를 먼저 확인/);
+    assert.match(SYSTEM_INSTRUCTION, /날씨나 수치를 지어내지 마세요/);
+});
