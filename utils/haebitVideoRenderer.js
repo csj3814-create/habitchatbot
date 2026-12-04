@@ -687,6 +687,7 @@ function buildVideoSegmentArgs(inputPath, backgroundPath, outputPath, durationSe
         '-y',
         '-loop', '1',
         '-framerate', String(VIDEO_FPS),
+        ...FFMPEG_THREADS,
         '-i', backgroundPath,
         ...FFMPEG_THREADS,
         '-i', inputPath,
@@ -922,14 +923,16 @@ function pruneVideoJobs(now = Date.now()) {
         }
     }
 
-    // 상한은 끝난 작업(완성·실패)에만 건다. 'processing' 은 버퍼가 없고 렌더 차례를 기다리는 작업도 여기에 든다.
+    // 상한은 버퍼를 쥔 완성 작업('ready')에만 건다. 'processing' 은 버퍼가 없고 렌더 차례를 기다리는 작업도 여기에 든다.
     // 전체 수에 걸면 둘이 기다리는 동안 막 완성된 영상이 자기 .then 안에서 바로 지워졌다.
+    // 실패('error')도 버퍼가 없다. 다시 시도하면 새 작업이 생기므로 실패를 세면 두 번 실패한 사이에 다른 회원의
+    // 완성 영상이 지워졌다. 실패는 위 만료(5분)로만 지운다.
     // 오래전에 끝난 것부터 지운다. 메모리는 완성 버퍼 둘과 지금 렌더 하나로 묶인다.
-    const finished = [...videoJobs.entries()]
-        .filter(([, job]) => job.status !== 'processing')
+    const ready = [...videoJobs.entries()]
+        .filter(([, job]) => job.status === 'ready')
         .sort(([, a], [, b]) => a.completedAt - b.completedAt);
-    while (finished.length > MAX_CACHE_ENTRIES) {
-        videoJobs.delete(finished.shift()[0]);
+    while (ready.length > MAX_CACHE_ENTRIES) {
+        videoJobs.delete(ready.shift()[0]);
     }
 }
 

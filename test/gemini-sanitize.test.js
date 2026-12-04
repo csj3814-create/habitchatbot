@@ -217,7 +217,7 @@ test('a send queued behind another on the same session gets only what is left of
             return new Promise((resolve) => setTimeout(() => resolve({ response: { text: () => prompt } }), ms));
         }
     });
-    const session = sessionTaking(100);
+    const session = sessionTaking(200);
     const startedAt = Date.now();
 
     await Promise.all([
@@ -226,12 +226,16 @@ test('a send queued behind another on the same session gets only what is left of
         sendWithTimeout(sessionTaking(10), 'elsewhere', 1000)
     ]);
 
-    // 다른 세션은 기다리지 않는다.
-    assert.ok(sent.elsewhere.at - startedAt < 50, `elsewhere sent after ${sent.elsewhere.at - startedAt}ms`);
+    // 다른 세션은 기다리지 않는다(첫 요청은 200ms 걸린다).
+    assert.ok(sent.elsewhere.at - startedAt < 100, `elsewhere sent after ${sent.elsewhere.at - startedAt}ms`);
     // 둘째 요청은 첫 요청이 끝난 뒤에 보내고, 기다린 만큼 줄어든 시간을 SDK 에 준다.
+    // 마감은 startedAt 이후에 정해지므로 1000 - waited 아래로는 내려가지 않는다. 위로는 호출·측정 사이의 몇 ms 만 허용한다.
     const waited = sent.second.at - startedAt;
-    assert.ok(waited >= 90, `second sent after ${waited}ms`);
-    assert.ok(sent.second.timeout <= 1000 - waited + 5 && sent.second.timeout > 800, `timeout ${sent.second.timeout}ms`);
+    assert.ok(waited >= 190, `second sent after ${waited}ms`);
+    assert.ok(
+        sent.second.timeout >= 1000 - waited && sent.second.timeout <= 1000 - waited + 30,
+        `timeout ${sent.second.timeout}ms after waiting ${waited}ms`
+    );
 });
 
 // 실제 SDK ChatSession 에 가짜 fetch 를 붙였다(밖으로 나가는 요청은 없다). 끊긴 요청이 조금 늦게 끝나도
@@ -247,7 +251,7 @@ test('the next send on a session waits until a cut-off request has really ended'
         const question = JSON.parse(options.body).contents.at(-1).parts[0].text;
         questions.push(question);
         await new Promise((resolve, reject) => {
-            const timer = setTimeout(resolve, questions.length === 1 ? 300 : 10);
+            const timer = setTimeout(resolve, questions.length === 1 ? 1000 : 10);
             options.signal.addEventListener('abort', () => {
                 clearTimeout(timer);
                 setTimeout(() => reject(new DOMException('This operation was aborted', 'AbortError')), 20);
@@ -260,8 +264,9 @@ test('the next send on a session waits until a cut-off request has really ended'
     const { createGeminiManager, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
     const session = createGeminiManager().getChatSession('kakao:queue-test');
 
-    const first = sendWithTimeout(session, 'first', 100);
-    const second = sendWithTimeout(session, 'second', 1000);
+    // 첫 요청은 fetch 에 닿기에 넉넉한 300ms 를 받고, 가짜 Gemini 가 1000ms 뒤에 답하기 전에 끊긴다.
+    const first = sendWithTimeout(session, 'first', 300);
+    const second = sendWithTimeout(session, 'second', 2000);
     await assert.rejects(first, (error) => isGeminiTimeout(error));
     assert.equal((await second).response.text(), 'answer to second');
 
@@ -269,4 +274,53 @@ test('the next send on a session waits until a cut-off request has really ended'
     const history = JSON.stringify(await session.getHistory());
     assert.doesNotMatch(history, /first/);
     assert.match(history, /answer to second/);
+});
+
+// 줄은 바로 앞 요청 하나가 아니라 앞선 요청 전부를 기다린다. 줄에서 기다리다 빠진 요청(Q2)은 자기 차례를 곧바로
+// 풀지만, 그 뒤에 온 요청(Q3)은 아직 도는 Q1 이 끝나기 전에 SDK 로 가면 안 된다. SDK 는 Q3 를 Q1 뒤에 세워 두고,
+// Q1 이 끝나면 이미 끊은 신호를 보지 못한 채 Q3 를 보내 그 답을 대화 기록에 넣는다.
+test('a send behind one that gave up in the queue still waits for the request that is really running', async (t) => {
+    const realFetch = globalThis.fetch;
+    t.after(() => {
+        globalThis.fetch = realFetch;
+    });
+    const questions = [];
+    let letFirstAnswer;
+    const firstMayAnswer = new Promise((resolve) => {
+        letFirstAnswer = resolve;
+    });
+    globalThis.fetch = async (url, options) => {
+        if (!String(url).includes('generativelanguage.googleapis.com')) throw new Error(`unexpected request to ${url}`);
+        const question = JSON.parse(options.body).contents.at(-1).parts[0].text;
+        questions.push(question);
+        await new Promise((resolve, reject) => {
+            // Q1 은 테스트가 풀어 줄 때까지 답하지 않는다. 겹침을 시간에 맡기지 않으니 느린 컴퓨터에서도 같다.
+            const timer = question === 'Q1' ? null : setTimeout(resolve, 10);
+            if (question === 'Q1') firstMayAnswer.then(resolve);
+            options.signal.addEventListener('abort', () => {
+                clearTimeout(timer);
+                reject(new DOMException('This operation was aborted', 'AbortError'));
+            });
+        });
+        return new Response(JSON.stringify({
+            candidates: [{ content: { role: 'model', parts: [{ text: `answer to ${question}` }] }, finishReason: 'STOP' }]
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const { createGeminiManager, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
+    const session = createGeminiManager().getChatSession('kakao:queue-chain-test');
+
+    const q1 = sendWithTimeout(session, 'Q1', 2000);
+    // Q2 는 Q1 뒤에서 기다리다 시간이 다 돼 보내지 않고 빠진다.
+    await assert.rejects(sendWithTimeout(session, 'Q2', 100), (error) => isGeminiTimeout(error));
+    // Q1 이 아직 도는 동안 온 Q3 도 Q1 을 기다리다 빠진다. Q2 가 빠졌다고 먼저 가지 않는다.
+    await assert.rejects(sendWithTimeout(session, 'Q3', 100), (error) => isGeminiTimeout(error));
+    assert.deepEqual(questions, ['Q1']);
+
+    letFirstAnswer();
+    assert.equal((await q1).response.text(), 'answer to Q1');
+    // getHistory 는 SDK 가 세워 둔 요청까지 끝난 뒤에 돌려준다. 그때도 Q1 만 Gemini 로 갔다.
+    const history = JSON.stringify(await session.getHistory());
+    assert.deepEqual(questions, ['Q1']);
+    assert.match(history, /answer to Q1/);
+    assert.doesNotMatch(history, /Q2|Q3/);
 });

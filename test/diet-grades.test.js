@@ -112,9 +112,10 @@ function loadWithMocks(targetPath, mocks) {
 }
 
 test('!식단 shows the photo count, the day grade, what was missed and the 7-day average', async () => {
+    // 앱이 식단 포인트를 준 날만 식단 기록으로 센다(statsHelpers hasDiet).
     const records = [
-        { date: '2026-11-23', diet: { breakfastUrl: 'a' }, dietAnalysis: { breakfast: meal({ vegetables: false, protein: false, carbs: false }) } },
-        { date: '2026-11-24', diet: { breakfastUrl: 'a', lunchUrl: 'b', meal5Url: 'c' }, dietAnalysis: { breakfast: meal({}), lunch: meal({ sodium: false }) } }
+        { date: '2026-11-23', diet: { breakfastUrl: 'a' }, dietAnalysis: { breakfast: meal({ vegetables: false, protein: false, carbs: false }) }, awardedPoints: { dietPoints: 10 } },
+        { date: '2026-11-24', diet: { breakfastUrl: 'a', lunchUrl: 'b', meal5Url: 'c' }, dietAnalysis: { breakfast: meal({}), lunch: meal({ sodium: false }) }, awardedPoints: { dietPoints: 30 } }
     ];
     const { handleDiet } = loadWithMocks(path.join(__dirname, '..', 'commands', 'categoryHabits.js'), {
         '../modules/appFirebase': { getUserRecords: async () => records },

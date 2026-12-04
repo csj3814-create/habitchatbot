@@ -100,6 +100,8 @@ test('image and video segments decode and encode FFmpeg with one thread', () => 
         return args.slice(index - 3, index);
     };
     assert.deepEqual(beforeInput(imageArgs, 'in/slide.png'), ['-threads', '1', '-i']);
+    // 영상 장면은 입력이 둘이다. 반복하는 배경 PNG 와 운동 영상 모두 디코더를 한 스레드로.
+    assert.deepEqual(beforeInput(videoArgs, 'in/frame.png'), ['-threads', '1', '-i']);
     assert.deepEqual(beforeInput(videoArgs, 'in/clip.mp4'), ['-threads', '1', '-i']);
 
     // 인코더 쪽: 맨 끝 출력 경로 바로 앞
@@ -257,7 +259,7 @@ test('a member’s rendering or finished job can be found again by uid and date'
     assert.equal(findHaebitVideoJobShareCode('uid-3|2026-12-04'), null);
 });
 
-// ── 완성 영상 캐시 상한은 끝난 작업만 센다 ──
+// ── 완성 영상 캐시 상한은 완성된 작업만 센다 ──
 // 예전에는 차례를 기다리는 작업까지 센 전체 수에 상한(2)을 걸어서, 둘이 기다리면 막 완성된 영상이 바로 지워졌다.
 test('a video finished while two others wait stays ready; once they finish the oldest finished one is dropped', async () => {
     const started = [];
@@ -317,4 +319,30 @@ test('a failed job retried on the same code counts from when it finished, not fr
     assert.equal(getHaebitVideoJobStatus('retryB01').status, 'idle');
     assert.deepEqual(getCompletedHaebitVideo('retryA01'), Buffer.from('A'));
     assert.deepEqual(getCompletedHaebitVideo('retryC01'), Buffer.from('C'));
+});
+
+// 실패한 작업은 버퍼가 없고, !하루영상 을 다시 치면 실패한 작업 대신 새 작업이 생긴다. 예전에는 실패도 상한에
+// 세어서, 두 번 실패하는 사이에 다른 회원의 완성 영상이 지워졌다.
+test('two failed renders do not push another member’s finished video out of the cache', async () => {
+    startHaebitVideoJob('keepA001', { title: 'A' }, {
+        ownerKey: 'uid-keep|2026-12-04',
+        renderVideo: async () => Buffer.from('A')
+    });
+    await waitUntil(() => getHaebitVideoJobStatus('keepA001').status === 'ready');
+
+    for (const shareCode of ['failB001', 'failB002']) {
+        startHaebitVideoJob(shareCode, { title: '실패' }, {
+            ownerKey: 'uid-fail|2026-12-04',
+            renderVideo: async () => {
+                throw new Error('boom');
+            }
+        });
+        await waitUntil(() => getHaebitVideoJobStatus(shareCode).status === 'error');
+    }
+
+    assert.equal(getHaebitVideoJobStatus('keepA001').status, 'ready');
+    assert.deepEqual(getCompletedHaebitVideo('keepA001'), Buffer.from('A'));
+    assert.equal(findHaebitVideoJobShareCode('uid-keep|2026-12-04'), 'keepA001');
+    // 실패는 상한으로 지우지 않고 만료로만 지운다.
+    assert.equal(getHaebitVideoJobStatus('failB001').status, 'error');
 });

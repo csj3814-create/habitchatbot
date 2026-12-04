@@ -673,12 +673,15 @@ function loadKakaoAiRouter({
     categoryHabits,
     geminiTimeouts,
     callbackPosts = [],
-    imageFetches = []
+    imageFetches = [],
+    isAllowedImageUrl = () => false,
+    imageData = null
 }) {
     const mocks = {
         'axios': {
             get: async (url) => {
                 imageFetches.push(url);
+                if (imageData) return { data: imageData };
                 throw new Error('no image in these tests');
             },
             post: async (url, payload, options) => {
@@ -701,7 +704,7 @@ function loadKakaoAiRouter({
         db: {},
         getChatSession,
         checkAndLogHabits,
-        isAllowedImageUrl: () => false,
+        isAllowedImageUrl,
         geminiTimeouts
     });
 }
@@ -921,17 +924,18 @@ test('a question queued behind a slow one times out without being sent and never
 });
 
 test('an answer that arrives after the member was told it timed out is cut off and kept out of the chat history', async (t) => {
-    const gemini = fakeGeminiFetch([300]);
+    // 첫 질문은 fetch 에 닿기에 넉넉한 300ms 를 받고, 가짜 Gemini 가 1000ms 뒤에 답하기 전에 끊긴다.
+    const gemini = fakeGeminiFetch([1000]);
     t.after(gemini.restore);
     const sessions = realChatSessions();
-    const router = loadKakaoAiRouter({ getChatSession: sessions.getChatSession, geminiTimeouts: { sync: 100 } });
+    const router = loadKakaoAiRouter({ getChatSession: sessions.getChatSession, geminiTimeouts: { sync: 300 } });
 
     const first = await postJsonToRouter(router, buildKakaoBody('!첫 질문'));
     assert.equal(first.json.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
     assert.equal(gemini.requests[0].signal.aborted, true);
 
     // 가짜 Gemini 가 답했을 시각이 지나도 그 답은 기록에 들어가지 않는다.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
     assert.doesNotMatch(await historyText(sessions.used[0]), /첫 질문/);
 
     // 끊은 요청이 세션을 붙잡지 않는다.
@@ -1043,6 +1047,65 @@ test('a photo without a usable callback gets a fixed reply instead of an analysi
         assert.deepEqual(imageFetches, []);
         assert.deepEqual(callbackPosts, []);
     }
+});
+
+// 콜백 경로에서 사진을 붙이지 못해도(허용하지 않은 사진 주소, 내려받기 실패) Gemini 는 '이 사진 또는 영상을
+// 분석해서 코칭해 주세요' 글만 받고 보지 못한 사진을 분석한 척했다.
+test('a photo that could not be attached gets the fixed reply on the callback instead of an invented analysis', async () => {
+    const photoUrl = 'https://k.kakaocdn.net/photo.jpg';
+    const photoBody = () => ({
+        userRequest: {
+            utterance: '',
+            callbackUrl: KAKAO_CALLBACK_URL,
+            params: { media: { url: photoUrl } },
+            user: { id: 'kakao-user-1', properties: { nickname: '테스트 사용자' } }
+        }
+    });
+    const analyzePhoto = (prompts) => async (prompt) => {
+        prompts.push(prompt);
+        return { response: { text: () => '사진 속 샐러드가 좋아 보여요!' } };
+    };
+
+    for (const { name, allowed } of [
+        { name: 'image URL not allowed', allowed: false },
+        { name: 'image download failed', allowed: true }
+    ]) {
+        const prompts = [];
+        const callbackPosts = [];
+        const imageFetches = [];
+        const router = loadKakaoAiRouter({
+            sendMessage: analyzePhoto(prompts),
+            isAllowedImageUrl: () => allowed,
+            callbackPosts,
+            imageFetches
+        });
+
+        const ack = await postJsonToRouter(router, photoBody());
+        assert.equal(ack.json.useCallback, true, name);
+        await waitFor(() => callbackPosts.length > 0);
+
+        assert.equal(callbackPosts.length, 1, name);
+        assert.equal(callbackPosts[0].url, KAKAO_CALLBACK_URL, name);
+        assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, MEDIA_REPLY, name);
+        assert.equal(callbackPosts[0].options.maxRedirects, 0, name);
+        assert.equal(prompts.length, 0, name);
+        assert.deepEqual(imageFetches, allowed ? [photoUrl] : [], name);
+    }
+
+    // 사진을 받았으면 그대로 사진과 함께 Gemini 에 맡긴다.
+    const prompts = [];
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        sendMessage: analyzePhoto(prompts),
+        isAllowedImageUrl: () => true,
+        imageData: Buffer.from('jpeg-bytes'),
+        callbackPosts
+    });
+    await postJsonToRouter(router, photoBody());
+    await waitFor(() => callbackPosts.length > 0);
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0][1].inlineData.data, Buffer.from('jpeg-bytes').toString('base64'));
+    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, '사진 속 샐러드가 좋아 보여요!');
 });
 
 test('the accepted callback host is logged once, without the one-time address', async () => {

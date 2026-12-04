@@ -340,6 +340,28 @@ test('!마음 shows the last day the app credited for mind, not the document sav
     assertNoEmptyValues(message, []);
 });
 
+// 예전 !식단 은 식단 칸이 있는 마지막 문서를 보였다. 지난 날짜로 사진을 올린 날(포인트 맵 없음)이 더 최근이면
+// 7일 막대는 그날을 세지 않는데 마지막 기록만 그날로 나왔다.
+test('!식단 shows the last day the app credited for diet, not a newer back-filled day with photos', async () => {
+    const member = { displayName: '김해빛' };
+    const options = { todayStr: '2026-12-03' };
+    const creditedDay = { date: '2026-12-01', diet: { lunchUrl: 'https://example.com/l.jpg' }, awardedPoints: { dietPoints: 10 } };
+    const backFilledDay = {
+        date: '2026-12-02',
+        diet: { breakfastUrl: 'https://example.com/b.jpg', lunchUrl: 'https://example.com/l.jpg', dinnerUrl: 'https://example.com/d.jpg' }
+    };
+
+    const message = await loadCategoryHabits([creditedDay, backFilledDay]).handleDiet(member, null, options);
+    assert.match(message, /기록: █░{6} 1\/7일\n마지막 기록: 2026-12-01\n식사 사진: 1장\n/);
+    assertNoEmptyValues(message, []);
+
+    // 인정된 식단 날이 없으면 !운동·!마음 처럼 마지막 기록 줄을 내지 않는다.
+    const onlyBackFilled = await loadCategoryHabits([backFilledDay]).handleDiet(member, null, options);
+    assert.match(onlyBackFilled, /기록: ░{7} 0\/7일\n/);
+    assert.doesNotMatch(onlyBackFilled, /마지막 기록|식사 사진/);
+    assertNoEmptyValues(onlyBackFilled, []);
+});
+
 test('in the group room !운동 shows only a workout count when the member hides exercise or the setting is unknown', async () => {
     const member = { displayName: '김해빛' };
     const records = [{ ...WATCH_RUN_DAY, steps: { count: 9200 } }];

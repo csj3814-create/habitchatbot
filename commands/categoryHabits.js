@@ -80,15 +80,19 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
 
     const recent = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
     const dietDays = countDays(recent, hasDiet);
-    const latest = [...records].reverse().find(record => record.diet) || records[records.length - 1];
-    const photos = countDietPhotos(latest);
-    const day = summarizeDayDiet(latest);
+    // 마지막 기록은 식단으로 인정된 날이다(!운동·!마음 과 같다). 지난 날짜로 올려 포인트 맵이 없는 날을 보이면
+    // 7일 막대는 0인데 마지막 기록만 그날로 나온다.
+    const latest = [...records].reverse().find(hasDiet);
+    const day = latest ? summarizeDayDiet(latest) : null;
     const week = summarizePeriodDiet(recent);
 
     let msg = `${displayName}님의 식단 현황\n────────\n`;
     msg += `기록: ${recentBar(recent, dietDays)}\n`;
-    msg += `마지막 기록: ${latest.date}\n`;
-    msg += `식사 사진: ${photos > 0 ? `${photos}장` : '없음'}\n`;
+    if (latest) {
+        const photos = countDietPhotos(latest);
+        msg += `마지막 기록: ${latest.date}\n`;
+        msg += `식사 사진: ${photos > 0 ? `${photos}장` : '없음'}\n`;
+    }
     // 앱 식단 분석의 등급(체크 5개, S~F). 분석하지 않은 사진만 있으면 등급 줄을 내지 않는다.
     if (day) {
         msg += `식단 등급: ${day.grade} (${day.meals}끼)\n`;

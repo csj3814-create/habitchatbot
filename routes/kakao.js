@@ -86,6 +86,7 @@ const CALLBACK_GEMINI_TIMEOUT_MS = 45000;
 // 넘기면 코칭 줄만 빼고 현황은 그대로 보낸다.
 const CATEGORY_COACHING_TIMEOUT_MS = 3000;
 const GEMINI_TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요. 잠시 뒤 다시 질문해 주세요.';
+// 콜백을 쓸 수 없을 때와, 콜백 경로에서 사진을 받지 못했을 때 같이 쓴다.
 const MEDIA_WITHOUT_CALLBACK_REPLY = '사진 분석은 지금 바로 할 수 없어요. 잠시 뒤 다시 올려 주세요.';
 
 // 허용 목록을 실제 카카오 콜백 주소와 맞춰 보려고 받아들인 콜백 호스트를 프로세스당 한 번 남긴다.
@@ -363,6 +364,16 @@ ${buildStudentAddressPrompt(user.displayName)}
                         } catch (imageError) {
                             console.error('Failed to fetch image:', imageError.message);
                         }
+                    }
+
+                    // 사진을 붙이지 못했으면(허용하지 않은 주소, 내려받기 실패·시간 초과) Gemini 에 글만 보내지 않는다.
+                    // 글만 받은 Gemini 는 보지 못한 사진을 분석한 척한다. 콜백 없는 사진과 같은 고정 답을 보낸다.
+                    if (isMedia && promptParts.length === 1) {
+                        await axios.post(callbackUrl, {
+                            version: '2.0',
+                            template: { outputs: [{ simpleText: { text: MEDIA_WITHOUT_CALLBACK_REPLY } }] }
+                        }, CALLBACK_POST_OPTIONS);
+                        return;
                     }
 
                     const result = await sendWithTimeout(chatSession, promptParts, callbackTimeoutMs);
