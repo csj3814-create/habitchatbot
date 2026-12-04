@@ -470,12 +470,20 @@ test('messengerbot keeps weight and glucose out of the group room', async () => 
 });
 
 // 연결된 회원이 자유 질문을 했을 때 코치에게 가는 프롬프트. 오늘은 2026-12-03 이다.
-async function promptFor(records) {
+async function promptFor(records, { getUserProfile = async () => ({}), recordLimits = [] } = {}) {
     let capturedPrompt = null;
+    const { hidesInSharedRoom } = require('../modules/appFirebase');
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),
         buildRouterMocks({
-            '../modules/appFirebase': { getUserRecords: async () => records },
+            '../modules/appFirebase': {
+                getUserRecords: async (uid, limit) => {
+                    recordLimits.push(limit);
+                    return records;
+                },
+                getUserProfile,
+                hidesInSharedRoom
+            },
             '../modules/userMapping': {
                 getMapping: async () => ({ googleUid: 'app-user-1' }),
                 getDisplayName: (user) => user.displayName
@@ -532,12 +540,14 @@ test('messengerbot coach context counts the last 3 calendar days, not the last 3
     assert.match(stale, /최근 3일 기록 없음\(마지막 기록 5일 전\)/);
     assert.doesNotMatch(stale, /식단 \d일/);
 
-    // 오늘 아침 체중만 적었다: 체중은 빼도 최근 3일 줄은 남는다.
+    // 오늘 아침 체중만 적었다: 체중만 있는 문서는 기록한 날이 아니라 마지막 기록은 어제다.
+    // 체중은 빼도 최근 3일 줄은 남는다.
     const weighInOnly = await promptFor([
         { date: '2026-12-02', ...lunch },
         { date: '2026-12-03', metrics: { weight: 70 } }
     ]);
-    assert.match(weighInOnly, /마지막 기록일: 2026-12-03\n최근 3일 기록: 식단 1일/);
+    assert.match(weighInOnly, /마지막 기록일: 2026-12-02\n/);
+    assert.match(weighInOnly, /최근 3일 기록: 식단 1일/);
     assert.doesNotMatch(weighInOnly, /체중|70kg/);
 
     // 한국보다 날짜가 앞선 곳의 회원이 「내일」 날짜로 남긴 기록도 센다. '-1일 전'이 되지 않는다.
@@ -547,6 +557,69 @@ test('messengerbot coach context counts the last 3 calendar days, not the last 3
     ]);
     assert.match(ahead, /최근 3일 기록: 식단 1일/);
     assert.doesNotMatch(ahead, /-\d+일 전/);
+});
+
+test('messengerbot coach context skips the document saved by opening the app and keeps hidden watch details out', async () => {
+    // 어제 워치로 달렸고(앱 v620, 유산소 10P), 오늘은 앱을 열기만 해서 2,000보 문서가 생겼다(v507).
+    const records = [
+        { date: '2026-11-30', diet: { lunchUrl: 'https://example.com/l.jpg' }, awardedPoints: { diet: true } },
+        { date: '2026-12-01', diet: { lunchUrl: 'https://example.com/l.jpg' }, awardedPoints: { diet: true } },
+        {
+            date: '2026-12-02',
+            exercise: {
+                healthSessions: [{
+                    label: '달리기',
+                    minutes: 32,
+                    distanceKm: 5.1,
+                    route: [120, 340],
+                    hrAvg: 153,
+                    aiAnalysis: '페이스가 고르게 유지됐어요'
+                }]
+            },
+            steps: { count: 9200 },
+            awardedPoints: { exercisePoints: 10 }
+        },
+        { date: '2026-12-03', steps: { count: 2000 } }
+    ];
+
+    const recordLimits = [];
+    const shared = await promptFor(records, { recordLimits });
+    // 자동 저장 문서가 한 자리를 차지해도 최근 3일(12-01~12-03)의 기록한 날을 모두 읽는다.
+    assert.deepEqual(recordLimits, [4]);
+    assert.match(shared, /\[최근 앱 기록\]\n마지막 기록일: 2026-12-02\n운동: 달리기 32분 5\.1km, 걸음 9,200보\n/);
+    assert.match(shared, /최근 3일 기록: 식단 1일 \/ 운동 1일 \/ 마음 0일/);
+    assert.doesNotMatch(shared, /2,000|153|340|페이스/);
+
+    // 코치 답은 방에 그대로 올라간다. 운동을 숨긴 회원이나 설정을 못 읽은 회원은 건수만 넘긴다.
+    for (const getUserProfile of [
+        async () => ({ settings: { shareSettings: { hideExercise: true } } }),
+        async () => { throw new Error('UNAVAILABLE'); }
+    ]) {
+        const hidden = await promptFor(records, { getUserProfile });
+        assert.match(hidden, /마지막 기록일: 2026-12-02\n운동: 워치 운동 1건\n/);
+        assert.doesNotMatch(hidden, /달리기|32분|5\.1km|9,200/);
+    }
+});
+
+test('messengerbot hands !운동 the group-room privacy rule', async () => {
+    let options = null;
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks({
+            '../commands/categoryHabits': {
+                handleDiet: async () => 'DIET',
+                handleExercise: async (user, getChatSession, opts) => {
+                    options = opts;
+                    return 'EXERCISE';
+                },
+                handleMind: async () => 'MIND'
+            }
+        })
+    );
+    const router = createMessengerbotRouter({ getChatSession: () => null });
+    const response = await postJsonToRouter(router, { room: 'open-chat', msg: '!운동', sender: '김해빛' });
+    assert.equal(response.json.reply, 'EXERCISE');
+    assert.deepEqual(options, { sharedRoom: true });
 });
 
 test('messengerbot answers 200 with an apology when something fails, so the phone still posts it', async () => {

@@ -4,13 +4,15 @@
  * 단톡방(sharedRoom)은 약 200명이 본다. 그곳에서는
  *  - 체중·혈당 수치를 싣지 않는다(앱 방침의 민감정보). 1:1 채널과 앱에서는 본다.
  *  - 감사일기 문장은 회원이 마음을 공개한 경우에만 인용한다(앱 v607 회원 단위 공개 설정).
+ *  - 워치 운동 시간·거리와 걸음 수는 회원이 운동을 공개한 경우에만 보인다.
  */
 
 const {
     getUserRecords,
     getUserProfile,
     normalizeShareSettings,
-    resolveEffectiveShareSettings
+    resolveEffectiveShareSettings,
+    hidesInSharedRoom
 } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
@@ -22,7 +24,11 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    isActiveLog,
     describeSleep,
+    describeExercise,
+    hasPrivateExerciseDetails,
+    NO_EXERCISE_DETAILS,
     getKstDateStr,
     recordsInLastDays,
     resolveMemberToday,
@@ -59,7 +65,10 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         return `${displayName}님은 최근 기록이 아직 없어요.\n해빛스쿨 앱에 오늘 기록을 남기고 다시 확인해 보세요.`;
     }
 
-    const latest = records[records.length - 1];
+    // 마지막 기록은 내용이 있는 날(기록한 날)이다. Health Connect 회원은 앱을 열기만 해도 오늘 문서가
+    // 생겨(v507) 어제의 실제 기록을 가렸다. 그런 날이 하나도 없으면 가장 최근 문서를 쓴다.
+    const newest = records[records.length - 1];
+    const latest = [...records].reverse().find(isActiveLog) || newest;
     // 연속 기록은 앱이 회원 문서에 적어 둔 값을 쓴다. 위에서 읽은 30건으로 세면 30일이 상한이다.
     let profile = null;
     let profileLoaded = false;
@@ -71,7 +80,7 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     }
     // 문서가 없으면(30일 보관 등) 빈 문서로 넘겨 0 이 된다. 기록으로 직접 세는 것은 읽기에 실패했을 때뿐이다.
     const streak = resolveStreak(profileLoaded ? (profile || {}) : null, records, todayStr);
-    // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 최신 기록을 보인다.
+    // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 마지막으로 기록한 날을 보인다.
     const recentRecords = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
 
     const dietDays = countDays(recentRecords, hasDiet);
@@ -84,9 +93,12 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     const dietPhotos = countDietPhotos(latest);
     const dietDay = summarizeDayDiet(latest);
 
-    const exerciseParts = [];
-    if (latest.exercise?.cardioList?.length) exerciseParts.push(`유산소 ${latest.exercise.cardioList.length}개`);
-    if (latest.exercise?.strengthList?.length) exerciseParts.push(`근력 ${latest.exercise.strengthList.length}개`);
+    // 워치 운동·걸음의 시간·거리·수는 단톡방에서 회원이 운동을 숨겼으면(유효 hideExercise) 빼고
+    // '워치 운동 1건'만 보인다. 회원 설정을 모르면(읽기 실패·문서 없음) 숨긴다.
+    const hideExercise = sharedRoom && hasPrivateExerciseDetails(latest)
+        && hidesInSharedRoom(latest, profile, 'hideExercise');
+    const exerciseText = describeExercise(latest, { hideDetails: hideExercise })
+        || (hasExercise(latest) ? NO_EXERCISE_DETAILS : '');
 
     let msg = `${displayName}님의 습관 현황\n──────────\n`;
     if (recentRecords.length === 0) {
@@ -111,8 +123,8 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         msg += `식단: ${dietParts.join(' · ')}\n`;
     }
 
-    if (exerciseParts.length > 0) {
-        msg += `운동: ${exerciseParts.join(', ')}\n`;
+    if (exerciseText) {
+        msg += `운동: ${exerciseText}\n`;
     }
 
     const sleep = describeSleep(latest);
@@ -138,12 +150,13 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         }
     }
 
-    if (sharedRoom && (latest.metrics?.weight || latest.metrics?.glucose)) {
+    // 체중·혈당은 포인트와 상관없이 적으므로(체중만 적은 날도 문서가 생긴다) 가장 최근 문서에서 본다.
+    if (sharedRoom && (newest.metrics?.weight || newest.metrics?.glucose)) {
         msg += `${SHARED_ROOM_METRICS_HINT}\n`;
-    } else if (latest.metrics?.weight || latest.metrics?.glucose) {
+    } else if (newest.metrics?.weight || newest.metrics?.glucose) {
         const metrics = [];
-        if (latest.metrics.weight) metrics.push(`체중 ${latest.metrics.weight}kg`);
-        if (latest.metrics.glucose) metrics.push(`혈당 ${latest.metrics.glucose}`);
+        if (newest.metrics.weight) metrics.push(`체중 ${newest.metrics.weight}kg`);
+        if (newest.metrics.glucose) metrics.push(`혈당 ${newest.metrics.glucose}`);
         msg += `지표: ${metrics.join(' | ')}\n`;
     }
 

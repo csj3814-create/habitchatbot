@@ -30,7 +30,7 @@ const {
 const { handleYoutubeRecommendation } = require('../commands/youtubeRecommendation');
 const { handleChangelog } = require('../commands/changelog');
 const { handleHbt, isHbtCommand } = require('../commands/hbt');
-const { getUserRecords } = require('../modules/appFirebase');
+const { getUserRecords, getUserProfile, hidesInSharedRoom } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const {
     hasDiet,
@@ -39,6 +39,10 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    isActiveLog,
+    describeExercise,
+    hasPrivateExerciseDetails,
+    NO_EXERCISE_DETAILS,
     getKstDateStr,
     recordsInLastDays,
     resolveMemberToday,
@@ -242,7 +246,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
             }
 
             if (command === '운동') {
-                return res.json({ reply: await handleExercise(user, getChatSession) });
+                return res.json({ reply: await handleExercise(user, getChatSession, { sharedRoom: true }) });
             }
 
             if (command === '마음') {
@@ -267,48 +271,57 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
                 if (!mapping) {
                     linkNudge = LINK_NUDGE;
                 } else {
-                    const recentRecords = await getUserRecords(mapping.googleUid, 3);
+                    // 4건을 읽는다. 앱을 열기만 해도 걸음·워치 값이 오늘 문서로 저장돼(v507) 3건이면 그 문서가
+                    // 한 자리를 차지한다.
+                    const recentRecords = await getUserRecords(mapping.googleUid, 4);
                     if (recentRecords.length > 0) {
-                        const latest = recentRecords[recentRecords.length - 1];
+                        // 마지막 기록은 내용이 있는 날(기록한 날)이다. 자동 저장된 오늘 문서를 마지막 기록으로 보면
+                        // 어제 열심히 기록한 회원에게 기록 없는 사람처럼 답했다.
+                        const recordedDays = recentRecords.filter(isActiveLog);
+                        const latest = recordedDays[recordedDays.length - 1];
                         const parts = [];
 
-                        // 앱 식단 칸은 시간이 아니라 순서(6칸)라 끼니 이름을 넘기지 않는다.
-                        // 사진 수와 앱 식단 등급(체크 5개, S~F)을 넘긴다.
-                        const diet = describeDayDiet(latest);
-                        if (diet) parts.push(`식단: ${diet}`);
+                        if (latest) {
+                            // 앱 식단 칸은 시간이 아니라 순서(6칸)라 끼니 이름을 넘기지 않는다.
+                            // 사진 수와 앱 식단 등급(체크 5개, S~F)을 넘긴다.
+                            const diet = describeDayDiet(latest);
+                            if (diet) parts.push(`식단: ${diet}`);
 
-                        if (latest.exercise) {
-                            const exercise = [];
-                            if (latest.exercise.cardioList?.length) {
-                                exercise.push(`유산소 ${latest.exercise.cardioList.length}개`);
+                            // 워치 운동 시간·거리와 걸음 수는 회원이 운동을 숨겼으면 넣지 않는다. 코치 답이 방에
+                            // 그대로 올라간다. 회원 설정은 그런 세부가 있을 때만 읽고, 못 읽으면 숨긴다.
+                            let hideExercise = false;
+                            if (hasPrivateExerciseDetails(latest)) {
+                                const profile = await getUserProfile(mapping.googleUid).catch(() => null);
+                                hideExercise = hidesInSharedRoom(latest, profile, 'hideExercise');
                             }
-                            if (latest.exercise.strengthList?.length) {
-                                exercise.push(`근력 ${latest.exercise.strengthList.length}개`);
-                            }
-                            if (exercise.length > 0) parts.push(`운동: ${exercise.join(', ')}`);
+                            const exercise = describeExercise(latest, { hideDetails: hideExercise })
+                                || (hasExercise(latest) ? NO_EXERCISE_DETAILS : '');
+                            if (exercise) parts.push(`운동: ${exercise}`);
+
+                            // 워치 밤잠(sleepSync)과 마음 공유를 끈 날의 감사일기(gratitudeWritten)도 센다.
+                            const mind = [];
+                            if (hasSleep(latest)) mind.push('수면');
+                            if (hasMeditation(latest)) mind.push('명상');
+                            if (hasGratitude(latest)) mind.push('감사');
+                            if (mind.length > 0) parts.push(`마음: ${mind.join(', ')}`);
                         }
-
-                        // 워치 밤잠(sleepSync)과 마음 공유를 끈 날의 감사일기(gratitudeWritten)도 센다.
-                        const mind = [];
-                        if (hasSleep(latest)) mind.push('수면');
-                        if (hasMeditation(latest)) mind.push('명상');
-                        if (hasGratitude(latest)) mind.push('감사');
-                        if (mind.length > 0) parts.push(`마음: ${mind.join(', ')}`);
 
                         // 체중·혈당은 넣지 않는다. 답이 약 200명이 보는 방에 그대로 올라간다.
 
                         // 최근 3건이 아니라 최근 3일(달력)만 센다. 드문드문 기록한 회원을 '3일 연속'처럼 칭찬하지 않게.
                         const todayStr = resolveMemberToday(recentRecords, getKstDateStr());
-                        const lastThreeDays = recordsInLastDays(recentRecords, 3, todayStr);
-                        const recentLine = lastThreeDays.length === 0
-                            ? `최근 3일 기록 없음(마지막 기록 ${daysBetween(latest.date, todayStr)}일 전)`
-                            : `최근 3일 기록: 식단 ${countDays(lastThreeDays, hasDiet)}일 / ` +
+                        const lastThreeDays = recordsInLastDays(recordedDays, 3, todayStr);
+                        let recentLine = '최근 3일 기록 없음';
+                        if (lastThreeDays.length > 0) {
+                            recentLine = `최근 3일 기록: 식단 ${countDays(lastThreeDays, hasDiet)}일 / ` +
                                 `운동 ${countDays(lastThreeDays, hasExercise)}일 / 마음 ${countDays(lastThreeDays, hasMind)}일`;
+                        } else if (latest) {
+                            recentLine += `(마지막 기록 ${daysBetween(latest.date, todayStr)}일 전)`;
+                        }
 
-                        // 마지막 기록에 체중만 있어도(위에서 뺐다) 최근 3일 줄은 넘긴다.
-                        appDataContext = `\n\n[최근 앱 기록]
-마지막 기록일: ${latest.date}
-${[...parts, recentLine].join('\n')}`;
+                        // 세부가 없어도(체중만 적은 날 등) 최근 3일 줄은 넘긴다.
+                        appDataContext = `\n\n[최근 앱 기록]\n${latest ? `마지막 기록일: ${latest.date}\n` : ''}` +
+                            [...parts, recentLine].join('\n');
                     }
                 }
             } catch (error) {

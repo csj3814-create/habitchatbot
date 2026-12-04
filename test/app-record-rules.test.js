@@ -16,6 +16,8 @@ const {
     isActiveLog,
     getSleepHours,
     describeSleep,
+    describeExercise,
+    hasPrivateExerciseDetails,
     getKstDateStr,
     resolveStreak
 } = require('../modules/statsHelpers');
@@ -172,9 +174,10 @@ test('sleep hours come from the fields the app writes, in the app order', () => 
     assert.equal(describeSleep(on({ sleepHours: 6.5, sleepSync: WATCH_NIGHT })), '6시간 30분');
 });
 
-function loadCategoryHabits(records) {
+function loadCategoryHabits(records, { getUserProfile } = {}) {
+    const { hidesInSharedRoom } = require('../modules/appFirebase');
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'categoryHabits.js'), {
-        '../modules/appFirebase': { getUserRecords: async () => records },
+        '../modules/appFirebase': { getUserRecords: async () => records, getUserProfile, hidesInSharedRoom },
         '../modules/userMapping': {
             getMapping: async () => ({ googleUid: 'uid-1' }),
             getDisplayName: () => '김해빛',
@@ -255,6 +258,113 @@ test('a gratitude journal written with mind sharing off still counts, without an
     assert.match(prompts[0], /2026-12-03: 수면, 감사/);
 });
 
+// 워치 달리기(앱 v620, exercise.healthSessions). 동선·심박·페이스·AI 분석도 저장되지만
+// 단톡방에는 이름·시간·거리만 쓴다.
+const WATCH_RUN = {
+    type: 'running',
+    label: '달리기',
+    minutes: 32,
+    distanceKm: 5.1,
+    route: [120, 340, 130, 360],
+    hr: [141, 152, 167],
+    hrAvg: 153,
+    hrMax: 167,
+    pace: [331, 327],
+    aiAnalysis: '페이스가 고르게 유지됐어요'
+};
+const WATCH_RUN_DAY = {
+    date: '2026-12-02',
+    exercise: { cardioList: [], strengthList: [], healthSessions: [WATCH_RUN] },
+    awardedPoints: { exercisePoints: 10 }
+};
+// 오늘 앱을 열기만 해서 저장된 문서(v507). 2,000보라 포인트가 없다.
+const OPENED_APP_TODAY = { date: '2026-12-03', steps: { count: 2000 } };
+const HIDES_EXERCISE = { settings: { shareSettings: { hideExercise: true } } };
+const WATCH_DETAILS = /달리기|32분|5\.1km|9,200|153|167|331|페이스/;
+
+test('a watch workout and 8,000 steps are described by name, minutes and distance only', () => {
+    assert.equal(describeExercise(WATCH_RUN_DAY), '달리기 32분 5.1km');
+    const withSteps = describeExercise({ ...WATCH_RUN_DAY, steps: { count: 9200 } });
+    assert.equal(withSteps, '달리기 32분 5.1km, 걸음 9,200보');
+    assert.doesNotMatch(withSteps, /153|167|331|340|페이스/);
+
+    // 앱이 유산소로 치지 않는 것: 8,000보 미만, 10분 미만 운동.
+    assert.equal(describeExercise({ date: '2026-12-02', steps: { count: 7999 } }), '');
+    assert.equal(describeExercise({ date: '2026-12-02', exercise: { healthSessions: [{ label: '걷기', minutes: 9 }] } }), '');
+
+    // 워치 운동은 셋까지 보이고 나머지는 '외 N개'.
+    const walks = [10, 11, 12, 13, 14].map((minutes) => ({ label: '걷기', minutes }));
+    assert.equal(
+        describeExercise({ date: '2026-12-02', exercise: { cardioList: [{}], healthSessions: walks } }),
+        '유산소 1개, 걷기 10분, 걷기 11분, 걷기 12분, 외 2개'
+    );
+
+    // 단톡방에서 운동을 숨긴 회원은 건수만.
+    assert.equal(describeExercise({ ...WATCH_RUN_DAY, steps: { count: 9200 } }, { hideDetails: true }), '워치 운동 1건');
+    assert.equal(hasPrivateExerciseDetails(WATCH_RUN_DAY), true);
+    assert.equal(hasPrivateExerciseDetails(OPENED_APP_TODAY), false);
+});
+
+test('!운동 shows the last day the app credited, and every coach line has content', async () => {
+    const member = { displayName: '김해빛' };
+    const options = { todayStr: '2026-12-03' };
+
+    const { prompts, getChatSession } = recordingCoach();
+    const message = await loadCategoryHabits([WATCH_RUN_DAY, OPENED_APP_TODAY]).handleExercise(member, getChatSession, options);
+    assert.match(message, /마지막 기록: 2026-12-02\n운동: 달리기 32분 5\.1km/);
+    assert.match(prompts[0], /2026-12-02: 달리기 32분 5\.1km/);
+    assertNoEmptyValues(message, prompts);
+
+    // 포인트는 받았지만 보일 세부가 없는 날도 빈 줄 대신 '기록 인정(세부 없음)'이다.
+    const coach = recordingCoach();
+    await loadCategoryHabits([
+        { date: '2026-12-01', awardedPoints: { exercisePoints: 10 } },
+        { date: '2026-12-02', steps: { count: 9200 }, awardedPoints: { exercisePoints: 10 } }
+    ]).handleExercise(member, coach.getChatSession, options);
+    assert.match(coach.prompts[0], /2026-12-01: 기록 인정\(세부 없음\)\n2026-12-02: 걸음 9,200보/);
+    assertNoEmptyValues('', coach.prompts);
+});
+
+test('in the group room !운동 shows only a workout count when the member hides exercise or the setting is unknown', async () => {
+    const member = { displayName: '김해빛' };
+    const records = [{ ...WATCH_RUN_DAY, steps: { count: 9200 } }];
+    const room = { todayStr: '2026-12-03', sharedRoom: true };
+
+    for (const getUserProfile of [
+        async () => HIDES_EXERCISE,
+        async () => { throw new Error('UNAVAILABLE'); },
+        async () => null
+    ]) {
+        const { prompts, getChatSession } = recordingCoach();
+        const message = await loadCategoryHabits(records, { getUserProfile }).handleExercise(member, getChatSession, room);
+        assert.match(message, /운동: 워치 운동 1건/);
+        // 코칭 답도 방에 올라가므로 코치에게도 세부를 주지 않는다.
+        for (const text of [message, ...prompts]) assert.doesNotMatch(text, WATCH_DETAILS);
+    }
+
+    // 운동을 공개한 회원은 방에서도 보이고, 숨긴 회원도 1:1 에서는 본인에게 보인다.
+    const shared = await loadCategoryHabits(records, { getUserProfile: async () => ({}) }).handleExercise(member, null, room);
+    assert.match(shared, /운동: 달리기 32분 5\.1km, 걸음 9,200보/);
+    const direct = await loadCategoryHabits(records, { getUserProfile: async () => HIDES_EXERCISE })
+        .handleExercise(member, null, { todayStr: '2026-12-03' });
+    assert.match(direct, /운동: 달리기 32분 5\.1km, 걸음 9,200보/);
+});
+
+test('!내습관 skips the document saved by opening the app, and hides watch details in the room when asked', async () => {
+    const member = { displayName: '김해빛' };
+    const records = [WATCH_RUN_DAY, OPENED_APP_TODAY];
+    const options = { todayStr: '2026-12-03' };
+
+    const hidden = loadMyHabitsWithProfile(async () => HIDES_EXERCISE, records);
+    assert.match(await hidden(member, options), /마지막 기록: 2026-12-02\n운동: 달리기 32분 5\.1km/);
+    const room = await hidden(member, { ...options, sharedRoom: true });
+    assert.match(room, /마지막 기록: 2026-12-02\n운동: 워치 운동 1건/);
+    assert.doesNotMatch(room, WATCH_DETAILS);
+
+    const shared = await loadMyHabitsWithProfile(async () => ({}), records)(member, { ...options, sharedRoom: true });
+    assert.match(shared, /운동: 달리기 32분 5\.1km/);
+});
+
 test('the streak comes from the member document, not from the records that were loaded', () => {
     const thirtyRecords = Array.from({ length: 30 }, (_, i) => ({
         date: `2026-10-${String(i + 1).padStart(2, '0')}`
@@ -291,13 +401,14 @@ test('only when the member document cannot be read are the days that earned poin
 });
 
 function loadMyHabitsWithProfile(getUserProfile, records = DIET_DAYS) {
-    const { normalizeShareSettings, resolveEffectiveShareSettings } = require('../modules/appFirebase');
+    const { normalizeShareSettings, resolveEffectiveShareSettings, hidesInSharedRoom } = require('../modules/appFirebase');
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'myHabits.js'), {
         '../modules/appFirebase': {
             getUserRecords: async () => records,
             getUserProfile,
             normalizeShareSettings,
-            resolveEffectiveShareSettings
+            resolveEffectiveShareSettings,
+            hidesInSharedRoom
         },
         '../modules/userMapping': {
             getMapping: async () => ({ googleUid: 'uid-1' }),

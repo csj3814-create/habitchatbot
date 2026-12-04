@@ -119,6 +119,64 @@ function describeSleep(record) {
     return hasSyncedSleep(record) ? `${text}(워치)` : text;
 }
 
+// 앱 v620(2026-11-27): 워치 운동(그날 시작한 10분 이상)과 8,000보 걸음이 유산소 10P다
+// (habitschool functions/points-utils.js HC_EXERCISE_MIN_MINUTES, getCardioCandidates).
+const WATCH_EXERCISE_MIN_MINUTES = 10;
+const STEP_CREDIT_COUNT = 8000;
+const WATCH_SESSIONS_SHOWN = 3;
+// 운동으로 인정됐지만 보일 세부가 없는 날. '날짜: ' 빈 줄은 기록 없는 날처럼 읽힌다.
+const NO_EXERCISE_DETAILS = '기록 인정(세부 없음)';
+
+function getWatchSessions(record) {
+    const sessions = record?.exercise?.healthSessions;
+    if (!Array.isArray(sessions)) return [];
+    return sessions.filter((session) => session && typeof session === 'object'
+        && Number(session.minutes) >= WATCH_EXERCISE_MIN_MINUTES);
+}
+
+function getCreditedSteps(record) {
+    const count = Number(record?.steps?.count);
+    return count >= STEP_CREDIT_COUNT ? Math.round(count) : 0;
+}
+
+/** 회원이 운동을 숨겼을 때 단톡방에서 가릴 세부(워치 운동 시간·거리, 걸음 수)가 있는지. */
+function hasPrivateExerciseDetails(record) {
+    return getWatchSessions(record).length > 0 || getCreditedSteps(record) > 0;
+}
+
+/**
+ * 그날 운동을 한 줄로: '유산소 1개, 달리기 32분 5.1km, 걸음 9,200보'. 쓸 것이 없으면 ''.
+ * 워치 운동(exercise.healthSessions)은 이름·시간·거리만 쓴다. 동선(route)·심박(hr)·페이스(pace)·
+ * AI 분석은 단톡방에 넣지 않는다.
+ * hideDetails 는 단톡방에서 회원이 운동을 숨긴 경우(유효 hideExercise)다. 시간·거리·걸음을 빼고
+ * '워치 운동 1건'처럼 건수만 남긴다.
+ */
+function describeExercise(record, { hideDetails = false } = {}) {
+    const exercise = record?.exercise || {};
+    const parts = [];
+    if (exercise.cardioList?.length > 0) parts.push(`유산소 ${exercise.cardioList.length}개`);
+    if (exercise.strengthList?.length > 0) parts.push(`근력 ${exercise.strengthList.length}개`);
+
+    const sessions = getWatchSessions(record);
+    if (sessions.length > 0 && hideDetails) {
+        parts.push(`워치 운동 ${sessions.length}건`);
+    } else if (sessions.length > 0) {
+        sessions.slice(0, WATCH_SESSIONS_SHOWN).forEach((session) => {
+            const label = typeof session.label === 'string' && session.label.trim()
+                ? session.label.trim().slice(0, 20)
+                : '워치 운동';
+            const distanceKm = Math.round(Number(session.distanceKm) * 10) / 10;
+            parts.push(`${label} ${Math.round(Number(session.minutes))}분${distanceKm > 0 ? ` ${distanceKm}km` : ''}`);
+        });
+        if (sessions.length > WATCH_SESSIONS_SHOWN) parts.push(`외 ${sessions.length - WATCH_SESSIONS_SHOWN}개`);
+    }
+
+    const steps = getCreditedSteps(record);
+    if (steps > 0 && !hideDetails) parts.push(`걸음 ${steps.toLocaleString('en-US')}보`);
+
+    return parts.join(', ');
+}
+
 /**
  * 그날이 '기록한 날'인지. 앱 v627(2026-11-30) 대표 결정: 기록한 날은 포인트 받은 날 하나다
  * (habitschool functions/activity-days.js isActiveLog 와 같은 식).
@@ -259,6 +317,9 @@ module.exports = {
     isActiveLog,
     getSleepHours,
     describeSleep,
+    describeExercise,
+    hasPrivateExerciseDetails,
+    NO_EXERCISE_DETAILS,
     getKstDateStr,
     shiftDateStr,
     daysBetween,

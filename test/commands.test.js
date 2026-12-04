@@ -888,6 +888,8 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
                 }
             },
             '../modules/statsHelpers': {
+                // 이 테스트가 다루지 않는 판정(기록한 날, 운동 세부 등)은 실제 규칙을 쓴다.
+                ...require('../modules/statsHelpers'),
                 hasDiet: (record) => Boolean(record.diet),
                 hasExercise: (record) => Boolean(record.exercise),
                 hasSleep: () => false,

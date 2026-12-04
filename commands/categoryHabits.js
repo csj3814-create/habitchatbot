@@ -2,7 +2,7 @@
  * !식단 / !운동 / !마음 명령 요약과 짧은 AI 코칭
  */
 
-const { getUserRecords } = require('../modules/appFirebase');
+const { getUserRecords, getUserProfile, hidesInSharedRoom } = require('../modules/appFirebase');
 const { getMapping, getDisplayName, buildIdentityKey } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
 const { sanitizeModelText } = require('../utils/gemini');
@@ -18,7 +18,11 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    hasMind,
     describeSleep,
+    describeExercise,
+    hasPrivateExerciseDetails,
+    NO_EXERCISE_DETAILS,
     getKstDateStr,
     recordsInLastDays,
     resolveMemberToday,
@@ -112,7 +116,7 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
     return msg;
 }
 
-async function handleExercise(user, getChatSession = null, { todayStr = getKstDateStr() } = {}) {
+async function handleExercise(user, getChatSession = null, { todayStr = getKstDateStr(), sharedRoom = false } = {}) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -130,30 +134,33 @@ async function handleExercise(user, getChatSession = null, { todayStr = getKstDa
 
     const recent = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
     const exerciseDays = countDays(recent, hasExercise);
-    const latest = [...records].reverse().find(record => record.exercise);
+    // 마지막 기록은 운동으로 인정된 날이다. 앱을 열기만 해서 저장된 오늘 문서(exercise 칸만 있는)가
+    // 실제 운동한 날을 가리지 않게.
+    const latest = [...records].reverse().find(hasExercise);
+
+    // 단톡방에서는 회원이 운동을 숨겼으면(유효 hideExercise) 시간·거리·걸음을 빼고 건수만 보인다.
+    // 회원 설정은 가릴 세부가 있을 때만 읽고, 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
+    let profile = null;
+    if (sharedRoom && records.some(hasPrivateExerciseDetails)) {
+        profile = await getUserProfile(mapping.googleUid).catch((error) => {
+            console.warn('[CategoryHabits] Could not load the share settings:', error.message);
+            return null;
+        });
+    }
+    const describe = (record) => describeExercise(record, {
+        hideDetails: sharedRoom && hidesInSharedRoom(record, profile, 'hideExercise')
+    }) || NO_EXERCISE_DETAILS;
 
     let msg = `${displayName}님의 운동 현황\n────────\n`;
     msg += `기록: ${recentBar(recent, exerciseDays)}\n`;
 
-    if (latest?.exercise) {
+    if (latest) {
         msg += `마지막 기록: ${latest.date}\n`;
-
-        if (latest.exercise.cardioList?.length > 0) {
-            msg += `유산소: ${latest.exercise.cardioList.length}개\n`;
-        }
-
-        if (latest.exercise.strengthList?.length > 0) {
-            msg += `근력: ${latest.exercise.strengthList.length}개\n`;
-        }
+        msg += `운동: ${describe(latest)}\n`;
     }
 
     if (getChatSession) {
-        const lines = records.filter(hasExercise).map(record => {
-            const parts = [];
-            if (record.exercise?.cardioList?.length) parts.push(`유산소 ${record.exercise.cardioList.length}개`);
-            if (record.exercise?.strengthList?.length) parts.push(`근력 ${record.exercise.strengthList.length}개`);
-            return `${record.date}: ${parts.join(', ')}`;
-        });
+        const lines = records.filter(hasExercise).map(record => `${record.date}: ${describe(record)}`);
 
         const coaching = await getAiCoaching(
             getChatSession,
@@ -189,7 +196,8 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
     const sleepDays = countDays(recent, hasSleep);
     const gratitudeDays = countDays(recent, hasGratitude);
     const meditationDays = countDays(recent, hasMeditation);
-    const latest = records[records.length - 1];
+    // 마지막 기록은 마음으로 인정된 날이다. 앱을 열기만 해서 저장된 오늘 문서가 가리지 않게.
+    const latest = [...records].reverse().find(hasMind);
 
     let msg = `${displayName}님의 마음 현황\n────────\n`;
     if (recent.length === 0) {
@@ -202,7 +210,7 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
         }
     }
 
-    if (latest.sleepAndMind) {
+    if (latest) {
         msg += `마지막 기록: ${latest.date}\n`;
         const sleep = describeSleep(latest);
         if (sleep) {
@@ -212,7 +220,7 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
         if (hasGratitude(latest)) {
             msg += `감사 기록 있음\n`;
         }
-        if (latest.sleepAndMind.meditationDone) {
+        if (hasMeditation(latest)) {
             msg += `명상 완료\n`;
         }
     }

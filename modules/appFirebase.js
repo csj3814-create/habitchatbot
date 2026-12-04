@@ -152,6 +152,18 @@ function resolveEffectiveShareSettings(logSettings, accountSettings) {
     return base;
 }
 
+/**
+ * 단톡방에서 그날 기록의 한 분야를 가려야 하는지(key 는 'hideExercise' 같은 공개 설정 이름).
+ * 회원 문서를 못 읽었거나 없으면(30일 보관 중이면 앱이 users 문서를 옮긴다) 회원 설정을 모르므로
+ * 가린다. 방에 한 번 나간 것은 되돌릴 수 없다.
+ * @param {object|null} profile 읽은 회원 문서. 읽기 실패·문서 없음은 null.
+ */
+function hidesInSharedRoom(record, profile, key) {
+    if (!profile || typeof profile !== 'object') return true;
+    const effective = resolveEffectiveShareSettings(record?.shareSettings, profile.settings?.shareSettings);
+    return normalizeShareSettings(effective)[key] === true;
+}
+
 /** 기록에 유효 공개 설정을 얹는다. 아래 빌더들은 record.shareSettings 만 보므로 진입점에서 한 번만 부른다. */
 function withEffectiveShareSettings(record, userProfile) {
     if (!record) return record;
@@ -1356,6 +1368,7 @@ module.exports = {
     getHaebitVideoPayload,
     normalizeShareSettings,
     resolveEffectiveShareSettings,
+    hidesInSharedRoom,
     withEffectiveShareSettings,
     isShareableRecord,
     isAccountHeld,
