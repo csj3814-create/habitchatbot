@@ -134,6 +134,19 @@ test('!식단 shows the photo count, the day grade, what was missed and the 7-da
     // S·A·C 평균 11/3 ≈ 3.7 → A
     assert.match(message, /최근 7일 평균: A \(3끼\)/);
     assert.doesNotMatch(message, /아침|점심/);
+
+    // 지난 날짜로 올린 날(포인트 맵 없음)의 분석 식사는 평균에 넣지 않는다. 넣으면 F 세 끼가 더해져 6끼가 된다.
+    records.splice(0, 0, {
+        date: '2026-11-22',
+        diet: { breakfastUrl: 'x', lunchUrl: 'y', dinnerUrl: 'z' },
+        dietAnalysis: {
+            breakfast: meal({ vegetables: false, protein: false, ultraprocessed: false, carbs: false, sodium: false }),
+            lunch: meal({ vegetables: false, protein: false, ultraprocessed: false, carbs: false, sodium: false }),
+            dinner: meal({ vegetables: false, protein: false, ultraprocessed: false, carbs: false, sodium: false })
+        }
+    });
+    const withBackFill = await handleDiet({ displayName: '김해빛' }, null, { todayStr: '2026-11-24' });
+    assert.match(withBackFill, /최근 7일 평균: A \(3끼\)/);
 });
 
 // 앱 식단 칸은 6개, 이름은 순서(첫 번째~여섯 번째 식사). 공유 페이지·해빛 영상·코치 대화가 모두 따른다.

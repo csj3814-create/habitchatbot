@@ -84,7 +84,8 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
     // 7일 막대는 0인데 마지막 기록만 그날로 나온다.
     const latest = [...records].reverse().find(hasDiet);
     const day = latest ? summarizeDayDiet(latest) : null;
-    const week = summarizePeriodDiet(recent);
+    // 7일 평균도 인정된 날의 식사만 센다. 지난 날짜로 올린 날의 등급이 0/7 막대 아래 평균으로 나오지 않게 한다.
+    const week = summarizePeriodDiet(recent.filter(hasDiet));
 
     let msg = `${displayName}님의 식단 현황\n────────\n`;
     msg += `기록: ${recentBar(recent, dietDays)}\n`;
