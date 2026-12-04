@@ -187,6 +187,12 @@ test('the medical safety block follows the emergency block and the emergency blo
     assert.match(clinic, /수축기 140 이상 또는 이완기 90 이상\(둘 중 하나만 넘어도\)/);
     assert.match(clinic, /수면 5시간 미만/);
     assert.match(clinic, /정상이다·괜찮다고 말하지 말고/);
+    // 공복혈당 100~125 는 경계 범위로 알리되 병이라고 단정하지 않는다.
+    const borderline = safety.split('\n').find((line) => line.startsWith('- 공복혈당이 여러 번 100~125'));
+    assert.ok(borderline, 'borderline glucose line inside the medical safety block');
+    assert.match(borderline, /당뇨병 전단계 범위의 수치라고 알려 드리되 병이라고 단정하지 마세요/);
+    assert.match(borderline, /다음 검진 때/);
+    assert.doesNotMatch(safety, /135\/85/);
     assert.match(safety, /결과지 사진이 오면 수치를 읽거나 해석하지 마세요/);
     assert.match(safety, /혈액검사 결과지 분석/);
 });

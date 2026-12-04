@@ -1167,3 +1167,63 @@ test('messengerbot answers with a retry hint when Gemini times out', async () =>
     assert.match(response.json.reply, /다시 질문해 주세요/);
     assert.equal(sendOptions.timeout, 40000);
 });
+
+// 480자 상한은 영상 링크를 지키려는 것이다. 응급 안내는 끝쪽 안전 문장까지 다 나가야 한다.
+test('messengerbot keeps a long emergency answer whole but still trims other long answers', async () => {
+    const emergency = '저혈당이 의심돼요. '
+        + '정신이 또렷하고 삼킬 수 있을 때만 지금 바로 당분을 드시고 15분 뒤에 다시 재 보세요. '.repeat(10)
+        + '삼키지 못하거나 의식이 흐리면 입에 아무것도 넣지 말고 바로 119에 전화하세요.';
+    const ordinary = '물을 자주 나눠 드시면 좋아요. '.repeat(40).trim();
+    assert.ok(emergency.length > 480 && emergency.length < 1000, `emergency length ${emergency.length}`);
+    assert.ok(ordinary.length > 480);
+    let answer = null;
+
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        {
+            '../utils/apiKeyAuth': { apiKeyAuth: (req, res, next) => next() },
+            '../utils/chatIdentity': {
+                createChatIdentity: ({ platform, userId, displayName, legacySender, room }) => ({
+                    platform, userId, displayName, legacySender, room
+                })
+            },
+            '../commands/today': { handleToday: async () => 'TODAY' },
+            '../commands/myHabits': { handleMyHabits: async () => 'HABITS' },
+            '../commands/weekly': { handleWeekly: async () => 'WEEKLY' },
+            '../commands/classStatus': { handleClassStatus: async () => 'CLASS' },
+            '../commands/ranking': { handleRanking: async () => 'RANK' },
+            '../commands/guide': { handleGuide: async () => 'GUIDE', handleApp: async () => 'APP' },
+            '../commands/categoryHabits': {
+                handleDiet: async () => 'DIET',
+                handleExercise: async () => 'EXERCISE',
+                handleMind: async () => 'MIND'
+            },
+            '../commands/addFriend': { handleAddFriend: async () => 'FRIEND', handleMyCode: async () => 'MYCODE' },
+            '../commands/groupLink': {
+                handleGroupLink: async () => 'GROUP_LINK',
+                buildGroupLinkGuideMessage: () => 'LINK_GUIDE'
+            },
+            '../commands/share': { handleShare: async () => ({ type: 'text', text: 'SHARE' }) },
+            '../commands/haebit': { handleHaebit: async () => 'HAEBIT', handleHaebitVideo: async () => 'HAEBIT_VIDEO' },
+            '../modules/appFirebase': { getUserRecords: async () => [] },
+            '../modules/userMapping': { getMapping: async () => null, getDisplayName: (user) => user.displayName },
+            '../modules/statsHelpers': { hasDiet: () => false, hasExercise: () => false, hasMind: () => false }
+        }
+    );
+    const router = createMessengerbotRouter({
+        getChatSession() {
+            return { async sendMessage() { return { response: { text: () => answer } }; } };
+        }
+    });
+    const ask = async (text) => {
+        answer = text;
+        const response = await postJsonToRouter(router, { room: 'open-chat', msg: '!질문', sender: '회원', isGroupChat: false });
+        assert.equal(response.status, 200);
+        return response.json.reply;
+    };
+
+    assert.equal(await ask(emergency), emergency);
+    const trimmed = await ask(ordinary);
+    assert.ok(trimmed.length <= 480, `ordinary length ${trimmed.length}`);
+    assert.ok(trimmed.endsWith('좋아요.'));
+});

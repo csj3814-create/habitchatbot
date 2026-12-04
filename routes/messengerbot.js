@@ -74,6 +74,11 @@ const GEMINI_TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요.
 // video link sits at the very bottom, so it was the part being hidden. Ask
 // for short answers, then hard-cap the reply with some margin.
 const KAKAO_REPLY_MAX_LENGTH = 480;
+// 응급 안내(119·응급실을 말하는 답)는 480자에서 자르지 않는다. 480자는 영상 링크를 지키려는 상한인데,
+// 응급 답에는 영상이 붙지 않고, 자르면 끝쪽 안전 문장(입에 아무것도 넣지 말 것 등)이 빠질 수 있다.
+// 접혀도 「전체보기」로 다 읽힌다. 끝없이 길어지지만 않게 넉넉한 상한만 둔다(2026-12-04 사용자 결정).
+const EMERGENCY_REPLY_MAX_LENGTH = 1000;
+const EMERGENCY_REPLY = /119|응급실/;
 const LENGTH_DIRECTIVE =
     '[단톡방 답변이에요. 본문은 공백 포함 250자 이내, 2~3문장으로 핵심만 쓰고, 이름은 한 번만 부르세요. 단, 응급 증상 안내는 이 길이 제한보다 빠짐없이 쓰는 것이 먼저예요.]';
 
@@ -348,9 +353,10 @@ ${LENGTH_DIRECTIVE}
                 console.warn(`[MessengerBot] Gemini timed out after ${GEMINI_TIMEOUT_MS}ms`);
                 return res.json({ reply: GEMINI_TIMEOUT_REPLY });
             }
-            const reply = renderCoachReply(sanitizeModelText(result.response.text()), {
+            const answer = sanitizeModelText(result.response.text());
+            const reply = renderCoachReply(answer, {
                 footer: linkNudge,
-                maxLength: KAKAO_REPLY_MAX_LENGTH
+                maxLength: EMERGENCY_REPLY.test(answer) ? EMERGENCY_REPLY_MAX_LENGTH : KAKAO_REPLY_MAX_LENGTH
             });
             // Server-side time only. If members still wait much longer than
             // this, the delay is on the phone (notification pickup or reply).
