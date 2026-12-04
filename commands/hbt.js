@@ -34,9 +34,10 @@ function formatMonthDay(dateStr) {
     return match ? `${Number(match[1])}/${Number(match[2])}` : '';
 }
 
+// 체인에 반영된 값이다(appFirebase pickEffectiveMiningRate). 관리자가 주 중간에 바꿀 수도 있어 '이번 주'가 아니라 '현재'.
 function formatRateLine(rate) {
     if (!rate) return '';
-    return `이번 주 전환 비율: ${STEP}P → ${formatNumber(rate.rate * STEP)} HBT`;
+    return `현재 전환 비율: ${STEP}P → ${formatNumber(rate.rate * STEP)} HBT`;
 }
 
 /** users/{uid}.activeChallenges.{mini|weekly|master} — 빈 칸은 건너뛴다. */

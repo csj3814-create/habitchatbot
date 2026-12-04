@@ -714,13 +714,56 @@ async function loadLeaderboardLogs(db, query) {
     return logs.filter((log) => !clinicUids.has(log.userId));
 }
 
+function toPositiveRate(value) {
+    const rate = Number(value);
+    return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
 /**
- * 이번 주 포인트 → HBT 전환 비율 (1P 당 HBT).
+ * mining_rate_history 최근 문서들(최신 순)에서 지금 체인에 걸린 전환 비율(1P 당 HBT)을 고른다.
  *
- * 앱 서버의 주간 작업(habitschool functions/runtime.js adjustMiningRate)이 매주
- * mining_rate_history/{주차} 에 newRate·phase 를 남긴다. 실제 전환은 그때그때 체인의
- * currentRate 를 읽지만, 그 값은 이 주간 작업이 정한 값이다. 체인을 부르지 않으려고 기록을 읽는다.
- * 못 읽으면 null — 비율 줄만 빼고 답한다.
+ * 앱의 주간 작업(habitschool functions/runtime.js adjustMiningRate·saveRateHistory)은 온체인 반영에
+ * 실패한 주에도 목표 newRate 를 chain_error 로 남긴다. newRate 만 보면 체인은 그대로인데 바뀐 비율을
+ * 방에 안내하게 되므로 status 를 보고 고른다.
+ *  - success, txHash 가 있는 manual, no_change: 그 실행이 체인에 둔 값 = newRate.
+ *    (앱은 한도 초과로 이분 탐색해 목표보다 덜 바꿔도 목표 newRate 를 남긴다. 그런 주는 실제와 조금 다를 수 있다.)
+ *  - chain_error, error, txHash 가 없는 manual: 체인은 그대로다. 그 실행이 읽은 체인 값 previousRate 를
+ *    쓰고, 체인을 읽기 전에 실패해 previousRate 가 없으면 더 옛 문서를 본다.
+ *  - evaluating: 도는 중이거나 멈춘 실행. merge 로 지난 실행의 값이 남아 있을 수 있어 건너뛴다.
+ *  - status 가 없는 옛 기록: no_change 처럼 newRate 를 쓴다(2026-12-04 운영 24건은 모두 status 가 있었다).
+ *  - 체인 값을 알 수 없으면(모르는 status, 반영됐다는데 newRate 가 없음) 옛 문서로 내려가지 않고 null.
+ *
+ * @param {Array<object>} entries 최신 문서가 앞에 오는 기록들({ weekId, status, newRate, previousRate, txHash, phase })
+ * @returns {{weekId: string, rate: number, phase: number|null}|null} 고를 게 없으면 null — 비율 줄을 뺀다.
+ */
+function pickEffectiveMiningRate(entries = []) {
+    for (const entry of entries) {
+        if (!entry) continue;
+        const status = entry.status ? String(entry.status) : 'no_change';
+        if (status === 'evaluating') continue;
+
+        let rate;
+        if (status === 'success' || status === 'no_change' || (status === 'manual' && entry.txHash)) {
+            rate = toPositiveRate(entry.newRate);
+        } else if (status === 'chain_error' || status === 'error' || status === 'manual') {
+            rate = toPositiveRate(entry.previousRate);
+            if (rate === null) continue;
+        } else {
+            return null;
+        }
+
+        if (rate === null) return null;
+        return { weekId: entry.weekId, rate, phase: Number(entry.phase) || null };
+    }
+    return null;
+}
+
+/**
+ * 현재 포인트 → HBT 전환 비율 (1P 당 HBT).
+ *
+ * 앱의 전환은 그때그때 체인의 currentRate 를 읽는다. 그 값은 주간 작업(또는 관리자 수동 실행)이
+ * 체인에 반영했을 때만 바뀌므로, 체인을 부르지 않고 mining_rate_history 에서 반영된 값을 고른다
+ * (pickEffectiveMiningRate). 못 읽거나 고를 게 없으면 null — 비율 줄만 빼고 답한다.
  */
 const MINING_RATE_TTL_MS = 60 * 60 * 1000;
 let miningRateCache = null;
@@ -739,16 +782,12 @@ async function getLatestMiningRate(now = Date.now()) {
             .orderBy('timestamp', 'desc')
             .limit(4)
             .get();
-        const latest = snapshot.docs
-            .map((doc) => ({ weekId: doc.id, ...doc.data() }))
-            .find((entry) => Number.isFinite(Number(entry.newRate)) && Number(entry.newRate) > 0);
-        if (!latest) return null;
+        const effective = pickEffectiveMiningRate(
+            snapshot.docs.map((doc) => ({ weekId: doc.id, ...doc.data() }))
+        );
+        if (!effective) return null;
 
-        miningRateCache = {
-            weekId: latest.weekId,
-            rate: Number(latest.newRate),
-            phase: Number(latest.phase) || null
-        };
+        miningRateCache = effective;
         miningRateCacheTime = now;
         return miningRateCache;
     } catch (error) {
@@ -1377,6 +1416,7 @@ module.exports = {
     getUserProfile,
     getUserProfilesByIds,
     getLatestMiningRate,
+    pickEffectiveMiningRate,
     getWeeklyStats,
     getWeeklyLeaderboard,
     getLeaderboardByDateRange,
