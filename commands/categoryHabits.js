@@ -18,6 +18,7 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    describeSleep,
     getKstDateStr,
     recordsInLastDays,
     resolveMemberToday,
@@ -144,10 +145,6 @@ async function handleExercise(user, getChatSession = null, { todayStr = getKstDa
         if (latest.exercise.strengthList?.length > 0) {
             msg += `근력: ${latest.exercise.strengthList.length}개\n`;
         }
-
-        if (latest.exercise.totalDuration) {
-            msg += `총 운동 시간: ${latest.exercise.totalDuration}분\n`;
-        }
     }
 
     if (getChatSession) {
@@ -207,8 +204,9 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
 
     if (latest.sleepAndMind) {
         msg += `마지막 기록: ${latest.date}\n`;
-        if (latest.sleepAndMind.sleepAnalysis?.sleepDuration || latest.sleepAndMind.sleepAnalysis?.totalSleep) {
-            msg += `수면 시간: ${latest.sleepAndMind.sleepAnalysis.sleepDuration || latest.sleepAndMind.sleepAnalysis.totalSleep}\n`;
+        const sleep = describeSleep(latest);
+        if (sleep) {
+            msg += `수면 시간: ${sleep}\n`;
         }
         if (latest.sleepAndMind.gratitude) {
             msg += `감사 기록 있음\n`;
@@ -219,17 +217,19 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
     }
 
     if (getChatSession) {
+        // 세부가 하나도 없는 날은 넘기지 않는다. '날짜: ' 빈 줄은 기록 없는 날처럼 읽힌다.
         const lines = records
             .filter(record => record.sleepAndMind)
             .map(record => {
                 const parts = [];
-                if (record.sleepAndMind?.sleepAnalysis?.sleepDuration || record.sleepAndMind?.sleepAnalysis?.totalSleep) {
-                    parts.push(`수면 ${record.sleepAndMind.sleepAnalysis.sleepDuration || record.sleepAndMind.sleepAnalysis.totalSleep}`);
-                }
+                const sleep = describeSleep(record);
+                if (sleep) parts.push(`수면 ${sleep}`);
+                else if (hasSleep(record)) parts.push('수면');
                 if (record.sleepAndMind?.gratitude) parts.push('감사');
                 if (record.sleepAndMind?.meditationDone) parts.push('명상');
-                return `${record.date}: ${parts.join(', ')}`;
-            });
+                return parts.length > 0 ? `${record.date}: ${parts.join(', ')}` : null;
+            })
+            .filter(Boolean);
 
         const coaching = await getAiCoaching(
             getChatSession,

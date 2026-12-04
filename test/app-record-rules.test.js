@@ -14,6 +14,8 @@ const {
     hasGratitude,
     hasMind,
     isActiveLog,
+    getSleepHours,
+    describeSleep,
     getKstDateStr,
     resolveStreak
 } = require('../modules/statsHelpers');
@@ -138,6 +140,79 @@ test('sleep from Health Connect counts without a capture, unless the member edit
     assert.equal(hasSleep(otherNight), false);
 });
 
+const WATCH_NIGHT = { source: 'health_connect', wakeDate: '2026-12-03', sleepHours: 7 };
+
+test('sleep hours come from the fields the app writes, in the app order', () => {
+    const on = (sleepAndMind) => ({ date: '2026-12-03', sleepAndMind });
+
+    assert.equal(getSleepHours(on({ sleepHours: 7.5 })), 7.5);
+    assert.equal(getSleepHours(on({ sleepAnalysis: { details: { sleepHours: 6.25 } } })), 6.25);
+    assert.equal(getSleepHours(on({ sleepAnalysis: { details: { sleepDuration: '7시간 30분' } } })), 7.5);
+    // 회원이 적은 시간이 AI 분석보다 먼저다.
+    assert.equal(getSleepHours(on({ sleepHours: 8, sleepAnalysis: { details: { sleepHours: 6 } } })), 8);
+
+    // 앱은 지운 값을 null 로 저장한다. 워치 원본(sleepSync)으로 되살리지 않는다.
+    assert.equal(getSleepHours(on({ sleepHours: null, sleepSync: WATCH_NIGHT })), null);
+    // 예전 봇이 읽던 sleepAnalysis.sleepDuration·totalSleep 은 앱이 쓴 적 없는 칸이다.
+    assert.equal(getSleepHours(on({ sleepAnalysis: { sleepDuration: '7시간', totalSleep: '7시간' } })), null);
+    assert.equal(getSleepHours(on({ sleepHours: 30 })), null);
+    assert.equal(getSleepHours({ date: '2026-12-03' }), null);
+
+    assert.equal(describeSleep(on({ sleepHours: 7.5 })), '7시간 30분');
+    // 기기가 넘긴 밤잠일 때만 '워치'를 붙인다.
+    assert.equal(describeSleep(on({ sleepHours: 7, sleepSync: WATCH_NIGHT })), '7시간(워치)');
+    assert.equal(describeSleep(on({ sleepHours: 6.5, sleepSync: WATCH_NIGHT })), '6시간 30분');
+});
+
+function loadCategoryHabits(records) {
+    return loadWithMocks(path.join(__dirname, '..', 'commands', 'categoryHabits.js'), {
+        '../modules/appFirebase': { getUserRecords: async () => records },
+        '../modules/userMapping': {
+            getMapping: async () => ({ googleUid: 'uid-1' }),
+            getDisplayName: () => '김해빛',
+            buildIdentityKey: () => 'k'
+        }
+    });
+}
+
+function recordingCoach() {
+    const prompts = [];
+    const getChatSession = () => ({
+        sendMessage: async (prompt) => {
+            prompts.push(prompt);
+            return { response: { text: () => '잘하고 있어요.' } };
+        }
+    });
+    return { prompts, getChatSession };
+}
+
+// 코칭 줄이 '날짜: '로 끝나면 기록 없는 날처럼 읽힌다. 화면에도 빈 값이 나가면 안 된다.
+function assertNoEmptyValues(message, prompts) {
+    assert.doesNotMatch(message, /undefined|null|: *$/m);
+    for (const prompt of prompts) assert.doesNotMatch(prompt, /undefined|null|: $/m);
+}
+
+test('!마음 shows the sleep hours, and the coach never gets an empty day line', async () => {
+    const records = [
+        // 수면 사진만 올리고 분석은 하지 않은 날: 시간은 모르지만 수면은 했다.
+        { date: '2026-12-01', sleepAndMind: { sleepImageUrl: 'https://example.com/z.jpg' }, awardedPoints: { mindPoints: 10 } },
+        { date: '2026-12-02', sleepAndMind: { sleepHours: null, gratitude: '' } },
+        { date: '2026-12-03', sleepAndMind: { sleepHours: 7, sleepSync: WATCH_NIGHT }, awardedPoints: { mindPoints: 10 } }
+    ];
+    const { prompts, getChatSession } = recordingCoach();
+    const message = await loadCategoryHabits(records).handleMind({ displayName: '김해빛' }, getChatSession, { todayStr: '2026-12-03' });
+
+    assert.match(message, /수면 시간: 7시간\(워치\)/);
+    assert.match(prompts[0], /2026-12-03: 수면 7시간\(워치\)/);
+    assert.match(prompts[0], /2026-12-01: 수면\n/);
+    assert.doesNotMatch(prompts[0], /2026-12-02/);
+    assertNoEmptyValues(message, prompts);
+
+    const habits = await loadMyHabitsWithProfile(async () => ({}), records)({ displayName: '김해빛' }, { todayStr: '2026-12-03' });
+    assert.match(habits, /수면: 7시간\(워치\)/);
+    assertNoEmptyValues(habits, []);
+});
+
 test('the streak comes from the member document, not from the records that were loaded', () => {
     const thirtyRecords = Array.from({ length: 30 }, (_, i) => ({
         date: `2026-10-${String(i + 1).padStart(2, '0')}`
@@ -173,11 +248,11 @@ test('only when the member document cannot be read are the days that earned poin
     assert.equal(resolveStreak(null, DIET_DAYS, '2026-11-11'), 2);
 });
 
-function loadMyHabitsWithProfile(getUserProfile) {
+function loadMyHabitsWithProfile(getUserProfile, records = DIET_DAYS) {
     const { normalizeShareSettings, resolveEffectiveShareSettings } = require('../modules/appFirebase');
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'myHabits.js'), {
         '../modules/appFirebase': {
-            getUserRecords: async () => DIET_DAYS,
+            getUserRecords: async () => records,
             getUserProfile,
             normalizeShareSettings,
             resolveEffectiveShareSettings

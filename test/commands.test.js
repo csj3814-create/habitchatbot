@@ -893,6 +893,7 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
                 hasSleep: () => false,
                 hasGratitude: (record) => Boolean(record.sleepAndMind?.gratitude),
                 hasMeditation: () => false,
+                describeSleep: () => null,
                 getKstDateStr: () => '2026-06-02',
                 recordsInLastDays: (records) => records,
                 resolveMemberToday: (records, today) => today,

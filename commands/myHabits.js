@@ -22,6 +22,7 @@ const {
     hasSleep,
     hasGratitude,
     hasMeditation,
+    describeSleep,
     getKstDateStr,
     recordsInLastDays,
     resolveMemberToday,
@@ -114,8 +115,9 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         msg += `운동: ${exerciseParts.join(', ')}\n`;
     }
 
-    if (latest.sleepAndMind?.sleepAnalysis?.sleepDuration || latest.sleepAndMind?.sleepAnalysis?.totalSleep) {
-        msg += `수면: ${latest.sleepAndMind.sleepAnalysis.sleepDuration || latest.sleepAndMind.sleepAnalysis.totalSleep}\n`;
+    const sleep = describeSleep(latest);
+    if (sleep) {
+        msg += `수면: ${sleep}\n`;
     }
 
     if (latest.sleepAndMind?.gratitude) {

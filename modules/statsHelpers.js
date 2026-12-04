@@ -45,6 +45,74 @@ const hasMind = r => (getAwardMap(r)
     ? isAwarded(r, 'mind')
     : hasSleep(r) || hasMeditation(r) || hasGratitude(r));
 
+// habitschool js/le8-score.js num: 빈 값은 null, 나머지는 parseFloat.
+function toNumberOrNull(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = parseFloat(value);
+    return Number.isFinite(number) ? number : null;
+}
+
+/** "7시간 30분", "7h 30m", "7.5", "7:30" 에서 시간을 뽑는다(habitschool js/le8-score.js parseSleepDuration). */
+function parseSleepDuration(raw) {
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+
+    const text = String(raw).trim();
+    if (!text) return null;
+
+    const hourMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:시간|h|H|hr)/);
+    const minMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:분|m|M|min)/);
+
+    if (hourMatch) {
+        const hours = parseFloat(hourMatch[1]);
+        const minutes = minMatch ? parseFloat(minMatch[1]) : 0;
+        return hours + minutes / 60;
+    }
+    if (minMatch) return parseFloat(minMatch[1]) / 60;
+
+    const clock = text.match(/^(\d{1,2}):(\d{2})$/);
+    if (clock) return parseInt(clock[1], 10) + parseInt(clock[2], 10) / 60;
+
+    const bare = parseFloat(text);
+    return Number.isFinite(bare) ? bare : null;
+}
+
+/**
+ * 그날 잔 시간(시간 단위). 앱이 수면 점수를 낼 때와 같은 순서로 읽는다(habitschool js/le8-score.js
+ * calcSleepScore·resolveAnalysisSleepHours). 사진 수면이든 v620 워치 수면이든 같은 칸이다.
+ *  1. sleepAndMind.sleepHours — 회원이 적거나 앱이 채운 값. 앱은 지운 값을 null 로 저장한다.
+ *  2. sleepAndMind.sleepAnalysis.details.sleepHours — AI 분석이 준 숫자.
+ *  3. 같은 details.sleepDuration("7시간 30분") 문구.
+ * sleepSync.sleepHours 는 대체 값으로 쓰지 않는다. 회원이 지운 시간을 되살리기 때문이다.
+ * 예전 봇이 읽던 sleepAnalysis.sleepDuration·totalSleep 은 앱이 쓴 적 없는 칸이다.
+ */
+function getSleepHours(record) {
+    const mind = record?.sleepAndMind;
+    if (!mind || typeof mind !== 'object') return null;
+
+    let hours = toNumberOrNull(mind.sleepHours);
+    if (hours === null) {
+        const details = mind.sleepAnalysis?.details;
+        if (details && typeof details === 'object') {
+            hours = toNumberOrNull(details.sleepHours);
+            if (hours === null) hours = parseSleepDuration(details.sleepDuration);
+        }
+    }
+    return hours !== null && hours > 0 && hours <= 24 ? hours : null;
+}
+
+/** 잔 시간을 '7시간 30분'으로. 기기가 넘긴 밤잠이면 '(워치)'를 붙인다. 시간을 모르면 null. */
+function describeSleep(record) {
+    const hours = getSleepHours(record);
+    if (hours === null) return null;
+    const totalMinutes = Math.round(hours * 60);
+    const wholeHours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    let text = `${minutes}분`;
+    if (wholeHours > 0) text = minutes > 0 ? `${wholeHours}시간 ${minutes}분` : `${wholeHours}시간`;
+    return hasSyncedSleep(record) ? `${text}(워치)` : text;
+}
+
 /**
  * 그날이 '기록한 날'인지. 앱 v627(2026-11-30) 대표 결정: 기록한 날은 포인트 받은 날 하나다
  * (habitschool functions/activity-days.js isActiveLog 와 같은 식).
@@ -183,6 +251,8 @@ module.exports = {
     hasMeditation,
     hasMind,
     isActiveLog,
+    getSleepHours,
+    describeSleep,
     getKstDateStr,
     shiftDateStr,
     daysBetween,
