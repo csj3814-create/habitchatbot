@@ -658,11 +658,13 @@ async function renderPhotoSlide(sourcePath, filePath, item) {
 // Render 인스턴스는 호스트 CPU 수를 보여 줄 수 있어 메모리가 크게 늘므로 한 스레드로 돌린다(6월 메모리 한도 재시작).
 const FFMPEG_THREADS = ['-threads', '1'];
 
-async function createImageSegment(imagePath, outputPath, durationSeconds) {
-    await runFfmpeg([
+// 인자 목록은 순수 함수로 만든다. 입력(디코더) 앞과 출력(인코더) 앞의 -threads 1 을 테스트가 확인한다.
+function buildImageSegmentArgs(imagePath, outputPath, durationSeconds) {
+    return [
         '-y',
         '-loop', '1',
         '-framerate', String(VIDEO_FPS),
+        ...FFMPEG_THREADS,
         '-i', imagePath,
         '-t', String(durationSeconds),
         '-vf', `scale=${VIDEO_WIDTH}:${VIDEO_HEIGHT},fps=${VIDEO_FPS},setsar=1,format=yuv420p`,
@@ -673,11 +675,15 @@ async function createImageSegment(imagePath, outputPath, durationSeconds) {
         '-pix_fmt', 'yuv420p',
         ...FFMPEG_THREADS,
         outputPath
-    ]);
+    ];
 }
 
-async function createVideoSegment(inputPath, backgroundPath, outputPath, durationSeconds = 4) {
-    await runFfmpeg([
+async function createImageSegment(imagePath, outputPath, durationSeconds) {
+    await runFfmpeg(buildImageSegmentArgs(imagePath, outputPath, durationSeconds));
+}
+
+function buildVideoSegmentArgs(inputPath, backgroundPath, outputPath, durationSeconds = 4) {
+    return [
         '-y',
         '-loop', '1',
         '-framerate', String(VIDEO_FPS),
@@ -695,7 +701,11 @@ async function createVideoSegment(inputPath, backgroundPath, outputPath, duratio
         '-pix_fmt', 'yuv420p',
         ...FFMPEG_THREADS,
         outputPath
-    ]);
+    ];
+}
+
+async function createVideoSegment(inputPath, backgroundPath, outputPath, durationSeconds = 4) {
+    await runFfmpeg(buildVideoSegmentArgs(inputPath, backgroundPath, outputPath, durationSeconds));
 }
 
 function buildVideoTimeline(payload) {
@@ -912,13 +922,14 @@ function pruneVideoJobs(now = Date.now()) {
         }
     }
 
-    while (videoJobs.size > MAX_CACHE_ENTRIES) {
-        const removable = [...videoJobs.entries()]
-            .find(([, job]) => job.status !== 'processing');
-        if (!removable) {
-            break;
-        }
-        videoJobs.delete(removable[0]);
+    // 상한은 끝난 작업(완성·실패)에만 건다. 'processing' 은 버퍼가 없고 렌더 차례를 기다리는 작업도 여기에 든다.
+    // 전체 수에 걸면 둘이 기다리는 동안 막 완성된 영상이 자기 .then 안에서 바로 지워졌다.
+    // 오래전에 끝난 것부터 지운다. 메모리는 완성 버퍼 둘과 지금 렌더 하나로 묶인다.
+    const finished = [...videoJobs.entries()]
+        .filter(([, job]) => job.status !== 'processing')
+        .sort(([, a], [, b]) => a.completedAt - b.completedAt);
+    while (finished.length > MAX_CACHE_ENTRIES) {
+        videoJobs.delete(finished.shift()[0]);
     }
 }
 
@@ -1083,6 +1094,7 @@ function startHaebitVideoJob(shareCode, payload, {
         startedAt: new Date(now).toISOString(),
         updatedAt: new Date(now).toISOString(),
         expiresAt: now + VIDEO_CACHE_TTL_MS,
+        completedAt: null,
         buffer: null,
         fingerprint: fingerprintHaebitVideoPayload(payload),
         ownerKey: String(ownerKey || '').trim() || null,
@@ -1111,7 +1123,8 @@ function startHaebitVideoJob(shareCode, payload, {
             activeJob.message = '하루 영상이 완성됐어요.';
             activeJob.buffer = buffer;
             activeJob.updatedAt = new Date().toISOString();
-            activeJob.expiresAt = Date.now() + VIDEO_CACHE_TTL_MS;
+            activeJob.completedAt = Date.now();
+            activeJob.expiresAt = activeJob.completedAt + VIDEO_CACHE_TTL_MS;
             pruneVideoJobs();
             return buffer;
         })
@@ -1121,7 +1134,8 @@ function startHaebitVideoJob(shareCode, payload, {
                 activeJob.status = 'error';
                 activeJob.message = '영상 제작 중 문제가 생겼어요. 다시 시도해 주세요.';
                 activeJob.updatedAt = new Date().toISOString();
-                activeJob.expiresAt = Date.now() + (5 * 60 * 1000);
+                activeJob.completedAt = Date.now();
+                activeJob.expiresAt = activeJob.completedAt + (5 * 60 * 1000);
                 activeJob.error = error;
             }
             console.error('[HaebitVideo] background render error:', error);
@@ -1149,6 +1163,8 @@ async function renderCachedHaebitVideo(shareCode, payload) {
 
 module.exports = {
     buildEnergeticBgmWav,
+    buildImageSegmentArgs,
+    buildVideoSegmentArgs,
     buildVideoTimeline,
     isAllowedMediaUrl,
     renderHaebitVideo,

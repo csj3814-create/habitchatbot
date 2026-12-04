@@ -7,6 +7,8 @@ const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
 const sharp = require('sharp');
 const {
     buildEnergeticBgmWav,
+    buildImageSegmentArgs,
+    buildVideoSegmentArgs,
     buildVideoTimeline,
     isAllowedMediaUrl,
     renderHaebitVideo,
@@ -85,6 +87,26 @@ test('video jobs expose monotonic progress and completed output', async () => {
     assert.equal(completed.status, 'ready');
     assert.equal(completed.progress, 100);
     assert.deepEqual(getCompletedHaebitVideo(shareCode), Buffer.from('video'));
+});
+
+// Render 인스턴스에서 FFmpeg 가 CPU 수만큼 스레드(와 프레임 버퍼)를 띄우지 않게 디코더·인코더 모두 한 스레드로 돌린다.
+test('image and video segments decode and encode FFmpeg with one thread', () => {
+    const imageArgs = buildImageSegmentArgs('in/slide.png', 'out/image.mp4', 2.4);
+    const videoArgs = buildVideoSegmentArgs('in/clip.mp4', 'in/frame.png', 'out/video.mp4', 4);
+
+    // 디코더 쪽: 해당 입력의 -i 바로 앞
+    const beforeInput = (args, inputPath) => {
+        const index = args.indexOf(inputPath);
+        return args.slice(index - 3, index);
+    };
+    assert.deepEqual(beforeInput(imageArgs, 'in/slide.png'), ['-threads', '1', '-i']);
+    assert.deepEqual(beforeInput(videoArgs, 'in/clip.mp4'), ['-threads', '1', '-i']);
+
+    // 인코더 쪽: 맨 끝 출력 경로 바로 앞
+    assert.equal(imageArgs.at(-1), 'out/image.mp4');
+    assert.deepEqual(imageArgs.slice(-3, -1), ['-threads', '1']);
+    assert.equal(videoArgs.at(-1), 'out/video.mp4');
+    assert.deepEqual(videoArgs.slice(-3, -1), ['-threads', '1']);
 });
 
 test('isAllowedMediaUrl only accepts configured HTTPS storage hosts', () => {
@@ -233,4 +255,66 @@ test('a member’s rendering or finished job can be found again by uid and date'
     });
     await waitUntil(() => getHaebitVideoJobStatus('ownerB01').status === 'error');
     assert.equal(findHaebitVideoJobShareCode('uid-3|2026-12-04'), null);
+});
+
+// ── 완성 영상 캐시 상한은 끝난 작업만 센다 ──
+// 예전에는 차례를 기다리는 작업까지 센 전체 수에 상한(2)을 걸어서, 둘이 기다리면 막 완성된 영상이 바로 지워졌다.
+test('a video finished while two others wait stays ready; once they finish the oldest finished one is dropped', async () => {
+    const started = [];
+    const finish = {};
+    const render = (name) => async () => {
+        started.push(name);
+        return new Promise((resolve) => {
+            finish[name] = resolve;
+        });
+    };
+
+    startHaebitVideoJob('cacheA01', { title: 'A' }, { renderVideo: render('A'), ownerKey: 'uid-a|2026-12-04' });
+    startHaebitVideoJob('cacheB01', { title: 'B' }, { renderVideo: render('B'), ownerKey: 'uid-b|2026-12-04' });
+    startHaebitVideoJob('cacheC01', { title: 'C' }, { renderVideo: render('C'), ownerKey: 'uid-c|2026-12-04' });
+    assert.deepEqual(started, ['A']);
+
+    finish.A(Buffer.from('A'));
+    await waitUntil(() => started.length === 2);
+    assert.equal(getHaebitVideoJobStatus('cacheA01').status, 'ready');
+    assert.deepEqual(getCompletedHaebitVideo('cacheA01'), Buffer.from('A'));
+    assert.equal(findHaebitVideoJobShareCode('uid-a|2026-12-04'), 'cacheA01');
+    assert.equal(getHaebitVideoJobStatus('cacheC01').status, 'processing');
+
+    finish.B(Buffer.from('B'));
+    await waitUntil(() => started.length === 3);
+    finish.C(Buffer.from('C'));
+    await waitUntil(() => getHaebitVideoJobStatus('cacheC01').status === 'ready');
+
+    // 완성본은 둘까지만 둔다. 가장 먼저 끝난 A 가 빠진다.
+    assert.equal(getHaebitVideoJobStatus('cacheA01').status, 'idle');
+    assert.equal(findHaebitVideoJobShareCode('uid-a|2026-12-04'), null);
+    assert.deepEqual(getCompletedHaebitVideo('cacheB01'), Buffer.from('B'));
+    assert.deepEqual(getCompletedHaebitVideo('cacheC01'), Buffer.from('C'));
+});
+
+test('a failed job retried on the same code counts from when it finished, not from when it was first queued', async () => {
+    const later = (value) => async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return Buffer.from(value);
+    };
+
+    startHaebitVideoJob('retryA01', { title: 'A' }, {
+        renderVideo: async () => {
+            throw new Error('boom');
+        }
+    });
+    await waitUntil(() => getHaebitVideoJobStatus('retryA01').status === 'error');
+    startHaebitVideoJob('retryB01', { title: 'B' }, { renderVideo: later('B') });
+    await waitUntil(() => getHaebitVideoJobStatus('retryB01').status === 'ready');
+
+    // 같은 코드로 다시 만들면 Map 안 자리는 처음 그대로다. 끝난 시각으로 지워야 방금 완성된 A 가 남는다.
+    startHaebitVideoJob('retryA01', { title: 'A' }, { renderVideo: later('A') });
+    await waitUntil(() => getHaebitVideoJobStatus('retryA01').status === 'ready');
+    startHaebitVideoJob('retryC01', { title: 'C' }, { renderVideo: later('C') });
+    await waitUntil(() => getHaebitVideoJobStatus('retryC01').status === 'ready');
+
+    assert.equal(getHaebitVideoJobStatus('retryB01').status, 'idle');
+    assert.deepEqual(getCompletedHaebitVideo('retryA01'), Buffer.from('A'));
+    assert.deepEqual(getCompletedHaebitVideo('retryC01'), Buffer.from('C'));
 });
