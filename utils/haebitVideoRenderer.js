@@ -654,6 +654,10 @@ async function renderPhotoSlide(sourcePath, filePath, item) {
         .toFile(filePath);
 }
 
+// x264 인코더와 h264 디코더는 기본으로 CPU 수만큼 스레드를 띄우고 스레드마다 프레임 버퍼를 잡는다.
+// Render 인스턴스는 호스트 CPU 수를 보여 줄 수 있어 메모리가 크게 늘므로 한 스레드로 돌린다(6월 메모리 한도 재시작).
+const FFMPEG_THREADS = ['-threads', '1'];
+
 async function createImageSegment(imagePath, outputPath, durationSeconds) {
     await runFfmpeg([
         '-y',
@@ -667,6 +671,7 @@ async function createImageSegment(imagePath, outputPath, durationSeconds) {
         '-preset', 'veryfast',
         '-crf', '24',
         '-pix_fmt', 'yuv420p',
+        ...FFMPEG_THREADS,
         outputPath
     ]);
 }
@@ -677,6 +682,7 @@ async function createVideoSegment(inputPath, backgroundPath, outputPath, duratio
         '-loop', '1',
         '-framerate', String(VIDEO_FPS),
         '-i', backgroundPath,
+        ...FFMPEG_THREADS,
         '-i', inputPath,
         '-t', String(durationSeconds),
         '-filter_complex',
@@ -687,6 +693,7 @@ async function createVideoSegment(inputPath, backgroundPath, outputPath, duratio
         '-preset', 'veryfast',
         '-crf', '24',
         '-pix_fmt', 'yuv420p',
+        ...FFMPEG_THREADS,
         outputPath
     ]);
 }
@@ -1002,8 +1009,60 @@ async function getServableHaebitVideo(shareCode, loadPayload) {
     return buffer;
 }
 
+/**
+ * 같은 회원·같은 날(ownerKey) 영상 작업 중 만드는 중이거나 완성된 것의 공유 코드.
+ * !하루영상 을 다시 치면 새 링크·새 렌더 대신 이 작업을 다시 쓴다(commands/haebit.js).
+ */
+function findHaebitVideoJobShareCode(ownerKey) {
+    const owner = String(ownerKey || '').trim();
+    if (!owner) {
+        return null;
+    }
+    pruneVideoJobs();
+    for (const [key, job] of videoJobs.entries()) {
+        if (job.ownerKey === owner && (job.status === 'processing' || job.status === 'ready')) {
+            return key;
+        }
+    }
+    return null;
+}
+
+// 렌더는 서버 전체에서 한 번에 하나만 돌린다. 영상 하나도 원본 내려받기·FFmpeg·완성 버퍼로 메모리를 크게 쓰고,
+// 6월에 메모리 한도로 재시작한 적이 있다. 뒤에 온 작업은 'processing' 으로 남아 차례를 기다린다.
+const MAX_CONCURRENT_RENDERS = 1;
+let activeRenderCount = 0;
+const waitingRenders = [];
+
+// 자리가 비어 있으면 바로(같은 틱에) 시작한다. 진행률이 곧바로 보이게 하려고 미루지 않는다.
+function runInRenderSlot(task) {
+    return new Promise((resolve, reject) => {
+        const start = () => {
+            activeRenderCount += 1;
+            let running;
+            try {
+                running = Promise.resolve(task());
+            } catch (error) {
+                running = Promise.reject(error);
+            }
+            running
+                .then(resolve, reject)
+                .finally(() => {
+                    activeRenderCount -= 1;
+                    const next = waitingRenders.shift();
+                    if (next) next();
+                });
+        };
+        if (activeRenderCount < MAX_CONCURRENT_RENDERS) {
+            start();
+        } else {
+            waitingRenders.push(start);
+        }
+    });
+}
+
 function startHaebitVideoJob(shareCode, payload, {
-    renderVideo = renderHaebitVideo
+    renderVideo = renderHaebitVideo,
+    ownerKey = ''
 } = {}) {
     const key = String(shareCode || '').trim();
     const now = Date.now();
@@ -1014,20 +1073,24 @@ function startHaebitVideoJob(shareCode, payload, {
         return getHaebitVideoJobStatus(key);
     }
 
+    const waiting = activeRenderCount >= MAX_CONCURRENT_RENDERS;
     const job = {
         status: 'processing',
         progress: 1,
-        message: '어제와 오늘 기록을 불러오고 있어요.',
+        message: waiting
+            ? '앞 사람의 영상을 만들고 있어요. 차례가 되면 바로 시작해요.'
+            : '어제와 오늘 기록을 불러오고 있어요.',
         startedAt: new Date(now).toISOString(),
         updatedAt: new Date(now).toISOString(),
         expiresAt: now + VIDEO_CACHE_TTL_MS,
         buffer: null,
         fingerprint: fingerprintHaebitVideoPayload(payload),
+        ownerKey: String(ownerKey || '').trim() || null,
         promise: null
     };
     videoJobs.set(key, job);
 
-    job.promise = renderVideo(payload, {
+    job.promise = runInRenderSlot(() => renderVideo(payload, {
         onProgress(progress, message) {
             const activeJob = videoJobs.get(key);
             if (!activeJob || activeJob.status !== 'processing') {
@@ -1037,7 +1100,7 @@ function startHaebitVideoJob(shareCode, payload, {
             activeJob.message = message || activeJob.message;
             activeJob.updatedAt = new Date().toISOString();
         }
-    })
+    }))
         .then((buffer) => {
             const activeJob = videoJobs.get(key);
             if (!activeJob) {
@@ -1096,5 +1159,6 @@ module.exports = {
     getCompletedHaebitVideoFingerprint,
     fingerprintHaebitVideoPayload,
     discardHaebitVideoJob,
-    getServableHaebitVideo
+    getServableHaebitVideo,
+    findHaebitVideoJobShareCode
 };

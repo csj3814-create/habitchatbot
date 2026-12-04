@@ -12,7 +12,8 @@ const {
     renderHaebitVideo,
     startHaebitVideoJob,
     getHaebitVideoJobStatus,
-    getCompletedHaebitVideo
+    getCompletedHaebitVideo,
+    findHaebitVideoJobShareCode
 } = require('../utils/haebitVideoRenderer');
 
 const execFileAsync = promisify(execFile);
@@ -159,4 +160,77 @@ test('renderHaebitVideo combines a photo and exercise clip', { timeout: 120000 }
     assert.ok(video.length > 10000);
     assert.ok(video.indexOf(Buffer.from('ftyp')) >= 0);
     assert.ok(video.indexOf(Buffer.from('mp4a')) > 0);
+});
+
+// ── 렌더는 서버 전체에서 한 번에 하나 ──
+// 예전에는 !하루영상 마다 바로 렌더를 시작해서, 여러 명이 겹치면 FFmpeg 와 원본 파일이 한꺼번에 메모리에 올라갔다.
+async function waitUntil(check, timeoutMs = 2000) {
+    const startedAt = Date.now();
+    while (!check()) {
+        if (Date.now() - startedAt > timeoutMs) throw new Error('timed out waiting');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+}
+
+test('when two members ask at once only one render runs; the next starts when it ends, even after a failure', async () => {
+    const started = [];
+    const finish = {};
+    const render = (name) => async (payload, { onProgress }) => {
+        started.push(name);
+        onProgress(10, `${name} 장면을 만들고 있어요.`);
+        return new Promise((resolve, reject) => {
+            finish[name] = { resolve, reject };
+        });
+    };
+
+    startHaebitVideoJob('slotA001', { title: 'A' }, { renderVideo: render('A') });
+    const waiting = startHaebitVideoJob('slotB001', { title: 'B' }, { renderVideo: render('B') });
+    startHaebitVideoJob('slotC001', { title: 'C' }, { renderVideo: render('C') });
+
+    assert.deepEqual(started, ['A']);
+    assert.equal(waiting.status, 'processing');
+    assert.match(waiting.message, /차례가 되면/);
+
+    // 앞 렌더가 실패해도 자리는 돌아온다.
+    finish.A.reject(new Error('FFmpeg exited with code 1'));
+    await waitUntil(() => started.length === 2);
+    assert.deepEqual(started, ['A', 'B']);
+    assert.equal(getHaebitVideoJobStatus('slotB001').message, 'B 장면을 만들고 있어요.');
+    assert.equal(getHaebitVideoJobStatus('slotC001').status, 'processing');
+
+    finish.B.resolve(Buffer.from('B'));
+    await waitUntil(() => started.length === 3);
+    assert.deepEqual(started, ['A', 'B', 'C']);
+    finish.C.resolve(Buffer.from('C'));
+    await waitUntil(() => getHaebitVideoJobStatus('slotC001').status === 'ready');
+    assert.deepEqual(getCompletedHaebitVideo('slotB001'), Buffer.from('B'));
+});
+
+test('a member’s rendering or finished job can be found again by uid and date', async () => {
+    let finishRender;
+    startHaebitVideoJob('ownerA01', { title: '오늘' }, {
+        ownerKey: 'uid-1|2026-12-04',
+        renderVideo: () => new Promise((resolve) => {
+            finishRender = resolve;
+        })
+    });
+
+    assert.equal(findHaebitVideoJobShareCode('uid-1|2026-12-04'), 'ownerA01');
+    assert.equal(findHaebitVideoJobShareCode('uid-1|2026-12-03'), null);
+    assert.equal(findHaebitVideoJobShareCode('uid-2|2026-12-04'), null);
+    assert.equal(findHaebitVideoJobShareCode(''), null);
+
+    finishRender(Buffer.from('video'));
+    await waitUntil(() => getHaebitVideoJobStatus('ownerA01').status === 'ready');
+    assert.equal(findHaebitVideoJobShareCode('uid-1|2026-12-04'), 'ownerA01');
+
+    // 실패한 작업은 다시 쓰지 않는다(새로 만든다).
+    startHaebitVideoJob('ownerB01', { title: '실패' }, {
+        ownerKey: 'uid-3|2026-12-04',
+        renderVideo: async () => {
+            throw new Error('boom');
+        }
+    });
+    await waitUntil(() => getHaebitVideoJobStatus('ownerB01').status === 'error');
+    assert.equal(findHaebitVideoJobShareCode('uid-3|2026-12-04'), null);
 });

@@ -613,13 +613,21 @@ test('handleHaebitVideo starts a background job and returns a public status link
                 }
             },
             '../utils/haebitVideoRenderer': {
+                findHaebitVideoJobShareCode: (ownerKey) => {
+                    assert.equal(ownerKey, 'app-user-1|2026-06-18');
+                    return null;
+                },
+                getServableHaebitVideo: async () => {
+                    throw new Error('there is no finished video to check');
+                },
                 getHaebitVideoJobStatus: (token) => {
                     assert.equal(token, 'video123');
                     return { status: 'idle', progress: 0 };
                 },
-                startHaebitVideoJob: (token, payload) => {
+                startHaebitVideoJob: (token, payload, options) => {
                     assert.equal(token, 'video123');
                     assert.deepEqual(payload, { title: 'video payload' });
+                    assert.equal(options.ownerKey, 'app-user-1|2026-06-18');
                     return { status: 'processing', progress: 1 };
                 }
             }
@@ -633,6 +641,99 @@ test('handleHaebitVideo starts a background job and returns a public status link
     assert.match(result, /백그라운드에서 영상을 만들기 시작/);
     assert.match(result, /링크를 여러 번 열어도 새로 만들지 않아요/);
     assert.match(result, /1~2분/);
+});
+
+// 예전에는 !하루영상 마다 새 공유 코드를 만들어서, 같은 회원이 다시 치면 매번 새로 렌더했다.
+// 진짜 작업 관리(utils/haebitVideoRenderer)로 돌리고 렌더 함수만 바꿔 끼운다.
+test('handleHaebitVideo reuses the member’s job for the same day instead of rendering again', async () => {
+    const renderer = require('../utils/haebitVideoRenderer');
+    const renders = [];
+    let tokenCount = 0;
+    let recordDate = '2026-12-04';
+    let visibleTitle = '기록 v1';
+
+    const { handleHaebitVideo } = loadWithMocks(
+        path.join(__dirname, '..', 'commands', 'haebit.js'),
+        {
+            '../config': { RENDER_URL: 'https://habitchatbot.example.com/' },
+            '../modules/userMapping': {
+                getMapping: async () => ({ googleUid: 'reuse-uid' }),
+                getDisplayName: (user) => user.displayName
+            },
+            '../modules/appFirebase': {
+                getLatestShareableRecord: async () => ({ id: `reuse-uid_${recordDate}`, date: recordDate }),
+                createHaebitShareToken: async ({ record }) => {
+                    assert.equal(record.date, recordDate);
+                    tokenCount += 1;
+                    return `reuse${String(tokenCount).padStart(3, '0')}`;
+                },
+                // 숨김·보관·내용 변화를 반영한 지금 내용. null 이면 공개할 게 없다.
+                getHaebitVideoPayload: async (token) => (visibleTitle ? { token, title: visibleTitle, galleryMedia: [] } : null)
+            },
+            '../utils/haebitVideoRenderer': {
+                ...renderer,
+                startHaebitVideoJob: (token, payload, options) => renderer.startHaebitVideoJob(token, payload, {
+                    ...options,
+                    renderVideo: () => new Promise((resolve) => {
+                        renders.push({ token, title: payload.title, resolve });
+                    })
+                })
+            }
+        }
+    );
+    const user = { displayName: '재사용 회원', userId: 'kakao-reuse' };
+    const waitReady = async (token) => {
+        for (let i = 0; i < 200 && renderer.getHaebitVideoJobStatus(token).status !== 'ready'; i += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        assert.equal(renderer.getHaebitVideoJobStatus(token).status, 'ready');
+    };
+
+    // 연달아 두 번 입력해도 링크 하나, 렌더 한 번.
+    const [first, second] = await Promise.all([handleHaebitVideo(user), handleHaebitVideo(user)]);
+    assert.equal(tokenCount, 1);
+    assert.equal(renders.length, 1);
+    assert.match(first, /\/video\/reuse001/);
+    assert.equal(second, first);
+
+    // 만드는 동안 다시 쳐도 같은 작업.
+    assert.equal(await handleHaebitVideo(user), first);
+    assert.equal(renders.length, 1);
+
+    // 완성 뒤 다시 치면 그 영상을 그대로 안내한다.
+    renders[0].resolve(Buffer.from('v1'));
+    await waitReady('reuse001');
+    const ready = await handleHaebitVideo(user);
+    assert.match(ready, /\/video\/reuse001/);
+    assert.match(ready, /이미 완성/);
+    assert.equal(renders.length, 1);
+    assert.equal(tokenCount, 1);
+
+    // 그사이 기록이 바뀌었으면 옛 영상을 내주지 않고 같은 링크로 지금 내용을 다시 만든다.
+    visibleTitle = '기록 v2';
+    const changed = await handleHaebitVideo(user);
+    assert.match(changed, /\/video\/reuse001/);
+    assert.match(changed, /만들기 시작/);
+    assert.equal(renders.length, 2);
+    assert.equal(renders[1].title, '기록 v2');
+    assert.equal(tokenCount, 1);
+    renders[1].resolve(Buffer.from('v2'));
+    await waitReady('reuse001');
+
+    // 회원이 숨기면 완성 영상도 다시 쓰지 않는다(작업이 지워진다).
+    visibleTitle = null;
+    assert.match(await handleHaebitVideo(user), /공개 가능한 어제와 오늘 기록을 찾지 못했어요/);
+    assert.equal(renderer.getHaebitVideoJobStatus('reuse001').status, 'idle');
+    assert.equal(renders.length, 2);
+
+    // 다음 날 기록이면 다른 작업이다.
+    visibleTitle = '다음 날';
+    recordDate = '2026-12-05';
+    assert.match(await handleHaebitVideo(user), /\/video\/reuse002/);
+    assert.equal(tokenCount, 2);
+    assert.equal(renders.length, 3);
+    renders[2].resolve(Buffer.from('next'));
+    await waitReady('reuse002');
 });
 
 test('static video commands return the requested YouTube links', () => {
