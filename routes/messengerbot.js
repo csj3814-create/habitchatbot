@@ -75,7 +75,7 @@ const GEMINI_TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요.
 // for short answers, then hard-cap the reply with some margin.
 const KAKAO_REPLY_MAX_LENGTH = 480;
 const LENGTH_DIRECTIVE =
-    '[단톡방 답변이에요. 본문은 공백 포함 250자 이내, 2~3문장으로 핵심만 쓰고, 이름은 한 번만 부르세요.]';
+    '[단톡방 답변이에요. 본문은 공백 포함 250자 이내, 2~3문장으로 핵심만 쓰고, 이름은 한 번만 부르세요. 단, 응급 증상 안내는 이 길이 제한보다 빠짐없이 쓰는 것이 먼저예요.]';
 
 function isYoutubeRecommendationCommand(command) {
     return command === '영상추천' || command === '추천영상' || command === '유튜브추천';

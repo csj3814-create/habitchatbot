@@ -141,7 +141,7 @@ test('system instruction knows the coaching condition, feature badges and the �
 });
 
 // C1: 앱 4주 코칭 AI 의 '진단·약 이야기 금지'와 진료 권유 기준(habitschool functions/monthly-coaching.js)을
-// 봇에도 둔다. 저혈당은 앱에 없는 봇 자체 안전선이고, 다른 모든 규칙보다 앞서는 응급 블록 안에 있어야 한다.
+// 봇에도 둔다. 저혈당과 위험 수치는 앱에 없는 봇 자체 안전선이고, 다른 모든 규칙보다 앞서는 응급 블록 안에 있어야 한다.
 test('the medical safety block follows the emergency block and the emergency block covers hypoglycemia', () => {
     const emergencyStart = SYSTEM_INSTRUCTION.indexOf('[응급 증상 대응');
     const safetyStart = SYSTEM_INSTRUCTION.indexOf('[의료 안전선');
@@ -149,20 +149,44 @@ test('the medical safety block follows the emergency block and the emergency blo
     assert.ok(emergencyStart > -1 && safetyStart > emergencyStart && coachingStart > safetyStart);
 
     const emergency = SYSTEM_INSTRUCTION.slice(emergencyStart, safetyStart);
+    assert.match(emergency, /가슴을 누르거나 조이거나 짓누르는 듯 답답한 느낌/);
     const hypoglycemia = emergency.split('\n').find((line) => line.startsWith('저혈당 의심'));
     assert.ok(hypoglycemia, 'hypoglycemia line inside the emergency block');
+    assert.match(hypoglycemia, /혈당측정기 값이 70 미만/);
     assert.match(hypoglycemia, /당뇨약이나 인슐린/);
-    assert.match(hypoglycemia, /삼킬 수 있으면 지금 바로 당분/);
+    // 가슴 통증·마비가 같이 있으면 저혈당보다 119 안내가 첫 문장이다.
+    assert.match(hypoglycemia, /가슴 통증[^.]*함께 있으면 첫 문장은 위의 119 안내로 하세요/);
+    assert.match(hypoglycemia, /삼키지 못하거나[^.]*입에 아무것도 넣지 말고 바로 119에 전화하세요/);
+    assert.match(hypoglycemia, /삼킬 수 있을 때만 지금 바로 당분/);
     assert.match(hypoglycemia, /15분 뒤에 다시 확인/);
-    assert.match(hypoglycemia, /삼키지 못하거나[^.]*119/);
-    assert.match(hypoglycemia, /삼키지 못하거나 의식이 흐린 사람의 입에는 음식이나 물을 넣지 마세요/);
+    assert.match(hypoglycemia, /15분이 지나도 70 미만이거나 나아지지 않으면 119/);
+    assert.match(hypoglycemia, /같은 양을 한 번 더/);
+
+    // 숫자만 말해도, 한 번만 잰 값이어도 응급 블록이 안내하는 위험 수치.
+    const dangerStart = emergency.indexOf('위험 수치(');
+    assert.ok(dangerStart > emergency.indexOf('저혈당 의심'), 'danger numbers follow the hypoglycemia paragraph');
+    assert.ok(dangerStart < emergency.indexOf('이런 답변은 짧고 분명하게'));
+    const danger = emergency.slice(dangerStart);
+    assert.match(danger, /한 번만 잰 값이어도 바로 안내/);
+    assert.match(danger, /혈당 70 미만/);
+    assert.match(danger, /혈당 300 이상이거나 혈당측정기에 HI가 뜨면/);
+    assert.match(danger, /혈압 180\/120 이상\(둘 중 하나만 넘어도\)/);
 
     const safety = SYSTEM_INSTRUCTION.slice(safetyStart, coachingStart);
     assert.match(safety, /진단하지 마세요/);
     assert.match(safety, /약을 시작하거나 끊거나 용량을 바꾸라고 권하지 마세요/);
     assert.match(safety, /담당 의사/);
-    assert.match(safety, /한두 번 잰 혈당·혈압·체중으로 좋아졌다·나빠졌다고 말하지 마세요/);
-    assert.match(safety, /공복혈당 126 이상, 혈압 140\/90 이상이거나, 수면 5시간 미만/);
+    const trend = safety.split('\n').find((line) => line.startsWith('- 한두 번 잰 값으로'));
+    assert.ok(trend, 'trend line inside the medical safety block');
+    assert.match(trend, /좋아졌다·나빠졌다고 흐름을 판정하지 마세요/);
+    assert.match(trend, /위험 수치\(혈당 70 미만, 혈당 300 이상이나 HI, 혈압 180\/120 이상\)는 한 번만 재도 바로/);
+    const clinic = safety.split('\n').find((line) => line.startsWith('- 여러 번 잰 값이나 평균'));
+    assert.ok(clinic, 'clinic line inside the medical safety block');
+    // 앱 4주 코칭(monthly-coaching.js:448)과 같은 기준이고, 둘 중 하나만 넘어도 권한다.
+    assert.match(clinic, /공복혈당 126 이상/);
+    assert.match(clinic, /수축기 140 이상 또는 이완기 90 이상\(둘 중 하나만 넘어도\)/);
+    assert.match(clinic, /수면 5시간 미만/);
+    assert.match(clinic, /정상이다·괜찮다고 말하지 말고/);
     assert.match(safety, /결과지 사진이 오면 수치를 읽거나 해석하지 마세요/);
     assert.match(safety, /혈액검사 결과지 분석/);
 });
@@ -177,6 +201,10 @@ test('the coach has no Google Search grounding and sends weather questions to a 
     assert.doesNotMatch(SYSTEM_INSTRUCTION, /구글 검색|검색 도구|googleSearch/);
     assert.match(SYSTEM_INSTRUCTION, /날씨 앱으로 날씨와 미세먼지를 먼저 확인/);
     assert.match(SYSTEM_INSTRUCTION, /날씨나 수치를 지어내지 마세요/);
+    // 이미 끝낸 운동(!오운완 등)에까지 날씨 확인을 붙이지 않는다.
+    const weather = SYSTEM_INSTRUCTION.split('\n').find((line) => line.includes('**날씨·미세먼지**'));
+    assert.match(weather, /앞으로 실외 운동을 하려 하거나 날씨를 물을 때만/);
+    assert.match(weather, /이미 끝낸 운동/);
 });
 
 // 같은 세션에는 한 번에 한 요청만 보내고, 줄 서서 기다린 시간도 그 요청의 시간에 들어간다.

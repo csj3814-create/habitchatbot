@@ -414,6 +414,8 @@ test('messengerbot freeform prompt uses student honorific guidance', async () =>
         capturedPrompt,
         /\n\n\[추천 후보 영상\]\nVIDEO_CANDIDATES\n\[단톡방 답변이에요\. 본문은 공백 포함 250자 이내[^\n]*\]\n\n사용자 메시지: 안녕하세요$/
     );
+    // 길이 제한 때문에 응급 증상 안내가 잘리면 안 된다.
+    assert.match(capturedPrompt, /\[단톡방 답변이에요\.[^\n]*단, 응급 증상 안내는 이 길이 제한보다 빠짐없이 쓰는 것이 먼저예요\.\]/);
     assert.doesNotMatch(capturedPrompt, /!연결 안내/);
     assert.match(capturedPrompt, /해빛스쿨 학생/);
     assert.match(capturedPrompt, /'최석재님'/);
