@@ -666,36 +666,49 @@ test('kakao routes YouTube recommendation commands without habit logging or Gemi
 const KAKAO_CALLBACK_URL = 'https://callback.kakao.com/v1/reply/one-time-token';
 const TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요. 잠시 뒤 다시 질문해 주세요.';
 
-function loadKakaoAiRouter({ sendMessage, geminiTimeouts, callbackPosts = [] }) {
-    const { createKakaoRouter } = loadWithMocks(
-        path.join(__dirname, '..', 'routes', 'kakao.js'),
-        {
-            'axios': {
-                get: async () => {
-                    throw new Error('no image in these tests');
-                },
-                post: async (url, payload, options) => {
-                    callbackPosts.push({ url, payload, options });
-                    return { status: 200 };
-                }
+function loadKakaoAiRouter({
+    sendMessage,
+    getChatSession = () => ({ sendMessage }),
+    checkAndLogHabits = async () => {},
+    categoryHabits,
+    geminiTimeouts,
+    callbackPosts = [],
+    imageFetches = []
+}) {
+    const mocks = {
+        'axios': {
+            get: async (url) => {
+                imageFetches.push(url);
+                throw new Error('no image in these tests');
             },
-            '../utils/kakaoTemplate': {
-                buildKakaoResponse: (text) => ({ template: { outputs: [{ simpleText: { text } }] } }),
-                buildKakaoGuideResponse: (text) => ({ template: { outputs: [{ simpleText: { text } }] } }),
-                buildKakaoAppCardResponse: () => ({ template: { outputs: [] } }),
-                buildKakaoConnectCardResponse: () => ({ template: { outputs: [] } })
-            },
-            '../utils/videoCatalog': { renderCoachReply: (text) => text }
-        }
-    );
+            post: async (url, payload, options) => {
+                callbackPosts.push({ url, payload, options });
+                return { status: 200 };
+            }
+        },
+        '../utils/kakaoTemplate': {
+            buildKakaoResponse: (text) => ({ template: { outputs: [{ simpleText: { text } }] } }),
+            buildKakaoGuideResponse: (text) => ({ template: { outputs: [{ simpleText: { text } }] } }),
+            buildKakaoAppCardResponse: () => ({ template: { outputs: [] } }),
+            buildKakaoConnectCardResponse: () => ({ template: { outputs: [] } })
+        },
+        '../utils/videoCatalog': { renderCoachReply: (text) => text }
+    };
+    if (categoryHabits) mocks['../commands/categoryHabits'] = categoryHabits;
+    const { createKakaoRouter } = loadWithMocks(path.join(__dirname, '..', 'routes', 'kakao.js'), mocks);
 
     return createKakaoRouter({
         db: {},
-        getChatSession: () => ({ sendMessage }),
-        checkAndLogHabits: async () => {},
+        getChatSession,
+        checkAndLogHabits,
         isAllowedImageUrl: () => false,
         geminiTimeouts
     });
+}
+
+// SDK 에는 줄 서서 기다린 시간을 뺀 남은 시간을 넘긴다. 앞 요청이 없으면 거의 그대로다.
+function assertSdkTimeout(actual, budgetMs) {
+    assert.ok(actual <= budgetMs && actual >= budgetMs - 20, `SDK timeout ${actual}ms for a ${budgetMs}ms budget`);
 }
 
 function aiBody(callbackUrl) {
@@ -730,7 +743,8 @@ test('a Gemini call that never ends still gets the 1:1 member an answer in time'
     assert.equal(response.json.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
     assert.ok(Date.now() - startedAt < 2000, 'answered long before the 5-second Kakao limit');
     // SDK 에도 같은 시간을 넘겨 멈춘 요청 자체를 끊는다.
-    assert.equal(calls[0].timeout, 50);
+    assertSdkTimeout(calls[0].timeout, 50);
+    assert.equal(calls[0].signal.aborted, true);
 });
 
 test('a Gemini call that never ends still posts an answer to the Kakao callback', async () => {
@@ -750,7 +764,7 @@ test('a Gemini call that never ends still posts an answer to the Kakao callback'
     assert.equal(callbackPosts[0].url, KAKAO_CALLBACK_URL);
     assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
     assert.equal(callbackPosts[0].options.maxRedirects, 0);
-    assert.equal(calls[0].timeout, 50);
+    assertSdkTimeout(calls[0].timeout, 50);
 });
 
 test('the Kakao paths give Gemini about 4 seconds inline and 45 seconds behind a callback', async () => {
@@ -766,11 +780,11 @@ test('the Kakao paths give Gemini about 4 seconds inline and 45 seconds behind a
 
     const inline = await postJsonToRouter(router, aiBody());
     assert.equal(inline.json.template.outputs[0].simpleText.text, 'AI');
-    assert.equal(calls[0].timeout, 4000);
+    assertSdkTimeout(calls[0].timeout, 4000);
 
     await postJsonToRouter(router, aiBody(KAKAO_CALLBACK_URL));
     await waitFor(() => callbackPosts.length > 0);
-    assert.equal(calls[1].timeout, 45000);
+    assertSdkTimeout(calls[1].timeout, 45000);
     assert.equal(callbackPosts[0].url, KAKAO_CALLBACK_URL);
     assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, 'AI');
 });
@@ -813,4 +827,278 @@ test('a forged callbackUrl is never posted to; the member is answered inline ins
     assert.equal(response.json.template.outputs[0].simpleText.text, 'AI');
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(callbackPosts.length, 0);
+});
+
+// ── 같은 세션의 Gemini 요청 줄서기, 코칭 시간, 콜백 없는 사진, 습관 기록 ──
+// 시간 초과라고 답한 질문이 뒤늦게 Gemini 로 가서 그 답이 대화 기록에 들어갔고, 뒤 질문은 그 요청 뒤에서 자기 시간을
+// 다 썼다. !식단·!운동·!마음 코칭은 시간 제한이 없어 현황까지 잃었다. 콜백을 못 쓰는 사진은 사진 없이 분석을 맡겼고,
+// 습관 기록(Realtime Database 쓰기)이 끝나야 콜백 응답과 Gemini 타이머가 시작됐다.
+const GEMINI_HOST = 'generativelanguage.googleapis.com';
+const MEDIA_REPLY = '사진 분석은 지금 바로 할 수 없어요. 잠시 뒤 다시 올려 주세요.';
+
+/**
+ * 실제 SDK ChatSession 을 쓰되 Gemini 요청만 여기서 가짜로 답한다(밖으로 나가는 요청은 없다).
+ * delays[i] 는 i번째 Gemini 요청이 걸리는 시간이고, 요청이 끊기면 실제 fetch 처럼 AbortError 로 끝난다.
+ */
+function fakeGeminiFetch(delays) {
+    const realFetch = globalThis.fetch;
+    const requests = [];
+    globalThis.fetch = async (url, options = {}) => {
+        const target = String(url);
+        if (target.startsWith('http://127.0.0.1:')) return realFetch(url, options);
+        if (!target.includes(GEMINI_HOST)) throw new Error(`unexpected request to ${target}`);
+
+        const body = JSON.parse(options.body);
+        const question = body.contents.at(-1).parts[0].text.split('사용자 메시지: ').pop();
+        requests.push({ question, signal: options.signal });
+        const ms = delays[requests.length - 1] ?? 10;
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(resolve, ms);
+            options.signal?.addEventListener('abort', () => {
+                clearTimeout(timer);
+                reject(new DOMException('This operation was aborted', 'AbortError'));
+            });
+        });
+        return new Response(JSON.stringify({
+            candidates: [{ content: { role: 'model', parts: [{ text: `answer to ${question}` }] }, finishReason: 'STOP' }]
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    return { requests, restore: () => { globalThis.fetch = realFetch; } };
+}
+
+/** 운영과 같은 세션 관리자(createGeminiManager)에서 세션을 받고, 라우터가 쓴 세션을 모아 둔다. */
+function realChatSessions() {
+    const { createGeminiManager } = require('../utils/gemini');
+    const { getChatSession } = createGeminiManager();
+    const used = [];
+    return {
+        used,
+        getChatSession: (key) => {
+            const session = getChatSession(key);
+            used.push(session);
+            return session;
+        }
+    };
+}
+
+async function historyText(session) {
+    return JSON.stringify(await session.getHistory());
+}
+
+test('a question queued behind a slow one times out without being sent and never reaches the chat history', async (t) => {
+    const gemini = fakeGeminiFetch([300]);
+    t.after(gemini.restore);
+    const sessions = realChatSessions();
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        getChatSession: sessions.getChatSession,
+        geminiTimeouts: { sync: 100, callback: 1000 },
+        callbackPosts
+    });
+
+    // 첫 질문은 콜백으로 받고 Gemini 가 300ms 걸린다.
+    const first = buildKakaoBody('!첫 질문');
+    first.userRequest.callbackUrl = KAKAO_CALLBACK_URL;
+    assert.equal((await postJsonToRouter(router, first)).json.useCallback, true);
+
+    // 바로 이어 온 질문은 첫 질문 뒤에 줄 선다. 100ms 안에 차례가 오지 않으니 보내지 않고 시간 초과로 답한다.
+    const second = await postJsonToRouter(router, buildKakaoBody('!둘째 질문'));
+    assert.equal(second.json.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
+    assert.equal(callbackPosts.length, 0, 'answered while the first question was still running');
+
+    await waitFor(() => callbackPosts.length > 0);
+    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, 'answer to 첫 질문');
+    // 둘째 질문은 Gemini 로 가지 않았고, 대화 기록에도 없다.
+    assert.deepEqual(gemini.requests.map((request) => request.question), ['첫 질문']);
+    assert.equal(sessions.used[0], sessions.used[1]);
+    const history = await historyText(sessions.used[0]);
+    assert.match(history, /answer to 첫 질문/);
+    assert.doesNotMatch(history, /둘째 질문/);
+
+    // 앞 요청이 끝났으니 다음 질문은 바로 보낸다.
+    const third = await postJsonToRouter(router, buildKakaoBody('!셋째 질문'));
+    assert.equal(third.json.template.outputs[0].simpleText.text, 'answer to 셋째 질문');
+});
+
+test('an answer that arrives after the member was told it timed out is cut off and kept out of the chat history', async (t) => {
+    const gemini = fakeGeminiFetch([300]);
+    t.after(gemini.restore);
+    const sessions = realChatSessions();
+    const router = loadKakaoAiRouter({ getChatSession: sessions.getChatSession, geminiTimeouts: { sync: 100 } });
+
+    const first = await postJsonToRouter(router, buildKakaoBody('!첫 질문'));
+    assert.equal(first.json.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
+    assert.equal(gemini.requests[0].signal.aborted, true);
+
+    // 가짜 Gemini 가 답했을 시각이 지나도 그 답은 기록에 들어가지 않는다.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.doesNotMatch(await historyText(sessions.used[0]), /첫 질문/);
+
+    // 끊은 요청이 세션을 붙잡지 않는다.
+    const second = await postJsonToRouter(router, buildKakaoBody('!둘째 질문'));
+    assert.equal(second.json.template.outputs[0].simpleText.text, 'answer to 둘째 질문');
+    assert.match(await historyText(sessions.used[0]), /answer to 둘째 질문/);
+});
+
+test('an abort reported by the Gemini SDK is answered as a timeout on both Kakao paths', async () => {
+    const { GoogleGenerativeAIAbortError } = require('@google/generative-ai');
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        sendMessage: async () => {
+            throw new GoogleGenerativeAIAbortError('Request aborted when fetching');
+        },
+        callbackPosts
+    });
+
+    const inline = await postJsonToRouter(router, aiBody());
+    assert.equal(inline.json.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
+
+    await postJsonToRouter(router, aiBody(KAKAO_CALLBACK_URL));
+    await waitFor(() => callbackPosts.length > 0);
+    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, TIMEOUT_REPLY);
+});
+
+test('!식단, !운동 and !마음 still answer with their stats in time when the coach hangs', { timeout: 10000 }, async () => {
+    const { getKstDateStr } = require('../modules/statsHelpers');
+    const record = {
+        date: getKstDateStr(),
+        awardedPoints: { dietPoints: 10, exercisePoints: 10, mindPoints: 20 },
+        diet: { lunchUrl: 'https://example.com/l.jpg' },
+        exercise: { cardioList: [{}] },
+        sleepAndMind: { sleepImageUrl: 'https://example.com/s.jpg', gratitude: '고마워요' }
+    };
+    const categoryHabits = loadWithMocks(path.join(__dirname, '..', 'commands', 'categoryHabits.js'), {
+        '../modules/appFirebase': {
+            getUserRecords: async () => [record],
+            getUserProfile: async () => null,
+            hidesInSharedRoom: () => true
+        },
+        '../modules/userMapping': {
+            getMapping: async () => ({ googleUid: 'uid-1' }),
+            getDisplayName: () => '김해빛',
+            buildIdentityKey: () => 'kakao:kakao-user-1'
+        }
+    });
+    const textOf = (response) => response.json.template.outputs[0].simpleText.text;
+
+    // 코칭이 제때 오면 코칭 줄이 붙는다.
+    const answering = loadKakaoAiRouter({
+        sendMessage: async () => ({ response: { text: () => '잘하고 있어요.' } }),
+        categoryHabits
+    });
+    assert.match(textOf(await postJsonToRouter(answering, buildKakaoBody('!식단'))), /\n해빛코치: 잘하고 있어요\.$/);
+
+    const calls = [];
+    const router = loadKakaoAiRouter({ sendMessage: neverAnswers(calls), categoryHabits });
+    const startedAt = Date.now();
+    const [diet, exercise, mind] = await Promise.all(
+        ['!식단', '!운동', '!마음'].map((utterance) => postJsonToRouter(router, buildKakaoBody(utterance)))
+    );
+
+    // 코칭은 3초까지만 기다리므로 카카오 5초 안에 현황이 간다.
+    assert.ok(Date.now() - startedAt < 4500, `answered in ${Date.now() - startedAt}ms`);
+    assert.equal(calls.length, 3);
+    for (const options of calls) assertSdkTimeout(options.timeout, 3000);
+
+    assert.match(textOf(diet), /김해빛님의 식단 현황\n/);
+    assert.match(textOf(diet), /\n식사 사진: 1장\n/);
+    assert.match(textOf(exercise), /김해빛님의 운동 현황\n/);
+    assert.match(textOf(exercise), /\n운동: 유산소 1개\n/);
+    assert.match(textOf(mind), /김해빛님의 마음 현황\n/);
+    assert.match(textOf(mind), /\n감사 기록 있음\n/);
+    for (const response of [diet, exercise, mind]) {
+        assert.match(textOf(response), /\n마지막 기록: /);
+        assert.doesNotMatch(textOf(response), /해빛코치:/);
+    }
+});
+
+test('a photo without a usable callback gets a fixed reply instead of an analysis of a photo Gemini never saw', async () => {
+    for (const callbackUrl of ['https://bot-api.kakaoenterprise.com/callback/token', undefined]) {
+        const calls = [];
+        const callbackPosts = [];
+        const imageFetches = [];
+        const router = loadKakaoAiRouter({
+            sendMessage: async (prompt, options) => {
+                calls.push(options);
+                return { response: { text: () => '사진 속 샐러드가 좋아 보여요!' } };
+            },
+            callbackPosts,
+            imageFetches
+        });
+        const body = {
+            userRequest: {
+                utterance: '',
+                params: { media: { url: 'https://k.kakaocdn.net/photo.jpg' } },
+                user: { id: 'kakao-user-1', properties: { nickname: '테스트 사용자' } }
+            }
+        };
+        if (callbackUrl) body.userRequest.callbackUrl = callbackUrl;
+
+        const response = await postJsonToRouter(router, body);
+        assert.equal(response.status, 200);
+        assert.notEqual(response.json.useCallback, true);
+        assert.equal(response.json.template.outputs[0].simpleText.text, MEDIA_REPLY, String(callbackUrl));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        assert.equal(calls.length, 0, String(callbackUrl));
+        assert.deepEqual(imageFetches, []);
+        assert.deepEqual(callbackPosts, []);
+    }
+});
+
+test('the accepted callback host is logged once, without the one-time address', async () => {
+    const infos = [];
+    const originalInfo = console.info;
+    console.info = (...args) => infos.push(args.join(' '));
+    try {
+        const callbackPosts = [];
+        const router = loadKakaoAiRouter({ sendMessage: async () => ({ response: { text: () => 'AI' } }), callbackPosts });
+        await postJsonToRouter(router, aiBody(KAKAO_CALLBACK_URL));
+        await postJsonToRouter(router, aiBody(KAKAO_CALLBACK_URL));
+        await waitFor(() => callbackPosts.length === 2);
+    } finally {
+        console.info = originalInfo;
+    }
+
+    assert.deepEqual(infos.filter((line) => line.includes('callback host')), [
+        '[Kakao] Accepted callback host: callback.kakao.com'
+    ]);
+    assert.doesNotMatch(infos.join('\n'), /one-time-token|\/v1\/reply/);
+});
+
+test('a habit log that never finishes does not hold up the callback acknowledgement or the inline answer', { timeout: 5000 }, async () => {
+    let habitLogCalls = 0;
+    const callbackPosts = [];
+    const router = loadKakaoAiRouter({
+        sendMessage: async () => ({ response: { text: () => 'AI' } }),
+        // Realtime Database 연결이 끊긴 동안의 set() 처럼 끝나지 않는다.
+        checkAndLogHabits: () => {
+            habitLogCalls += 1;
+            return new Promise(() => {});
+        },
+        callbackPosts
+    });
+    const body = (callbackUrl) => {
+        const kakaoBody = buildKakaoBody('!오늘 운동 뭐 할까');
+        if (callbackUrl) kakaoBody.userRequest.callbackUrl = callbackUrl;
+        return kakaoBody;
+    };
+
+    const inline = await postJsonToRouter(router, body());
+    assert.equal(inline.json.template.outputs[0].simpleText.text, 'AI');
+
+    const ack = await postJsonToRouter(router, body(KAKAO_CALLBACK_URL));
+    assert.equal(ack.json.useCallback, true);
+    await waitFor(() => callbackPosts.length > 0);
+    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, 'AI');
+    assert.equal(habitLogCalls, 2);
+
+    // 기록이 실패해도 답은 가고 처리하지 않은 거부(unhandled rejection)가 남지 않는다.
+    const failing = loadKakaoAiRouter({
+        sendMessage: async () => ({ response: { text: () => 'AI' } }),
+        checkAndLogHabits: async () => {
+            throw new Error('RTDB unavailable');
+        }
+    });
+    const afterFailure = await postJsonToRouter(failing, body());
+    assert.equal(afterFailure.json.template.outputs[0].simpleText.text, 'AI');
 });

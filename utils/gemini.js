@@ -3,7 +3,7 @@
  * Gemini AI 모델 초기화 + 사용자 세션 관리
  */
 
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { GoogleGenerativeAI, GoogleGenerativeAIAbortError } = require('@google/generative-ai');
 const config = require('../config');
 const { HBT_CONVERSION_STEP_POINTS } = require('../modules/appRules');
 
@@ -111,6 +111,67 @@ const DEFAULT_CHAT_HISTORY = [
     { role: "model", parts: [{ text: "안녕하세요! 오늘 기록이나 고민 편하게 보내 주세요." }] }
 ];
 
+class GeminiTimeoutError extends Error {}
+
+/**
+ * 회원에게 시간 초과로 답할 오류인지.
+ * GoogleGenerativeAIAbortError 는 SDK 가 요청을 끊었다는 뜻이다. sendWithTimeout 은 요청을 끊는 그 타이머에서
+ * GeminiTimeoutError 를 먼저 내므로 보통은 이 오류를 보지 않는다. 그래도 SDK 는 끊긴 요청의 오류를 같은 세션에서
+ * 기다리던 다음 sendMessage 에 그대로 던진다(sendWithTimeout 을 거치지 않고 같은 세션에 보낸 요청이 끊긴 경우).
+ * 그때도 회원에게는 시간 초과다.
+ */
+function isGeminiTimeout(error) {
+    return error instanceof GeminiTimeoutError || error instanceof GoogleGenerativeAIAbortError;
+}
+
+/** promise 를 ms 까지만 기다린다. 넘으면 onTimeout 을 부르고 GeminiTimeoutError 를 던진다. */
+function raceDeadline(promise, ms, timeoutMs, onTimeout) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            if (onTimeout) onTimeout();
+            reject(new GeminiTimeoutError(`Gemini timed out after ${timeoutMs}ms`));
+        }, Math.max(0, ms));
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// 세션마다 마지막으로 줄 선 요청이 끝나면 풀리는 약속. 세션 객체를 키로 쓰므로 세션이 정리되면 같이 사라진다.
+const sendQueues = new WeakMap();
+
+/**
+ * 한 ChatSession 에는 한 번에 한 요청만 보내고, 줄 서서 기다린 시간까지 합쳐 timeoutMs 안에 끝낸다.
+ * SDK 는 같은 세션의 앞 요청이 끝나야 다음 요청을 보내고, 그 기다림은 SDK timeout 에 들어가지 않는다. 그래서
+ * 시간 초과라고 답한 질문이 뒤늦게 Gemini 로 가서 그 답이 대화 기록에 들어갔고, 뒤 질문은 버려진 요청 뒤에서
+ * 자기 시간을 다 써 버렸다. 이제는 앞 요청을 마감까지만 기다리고, 남은 시간이 없으면 보내지 않는다. 보낼 때는
+ * 남은 시간만 주고, 그 시간이 지나면 요청을 끊어(abort) 늦게 온 답이 기록에 들어가지 않게 한다.
+ */
+async function sendWithTimeout(chatSession, prompt, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    const previous = sendQueues.get(chatSession) || Promise.resolve();
+    let release;
+    const turn = new Promise((resolve) => {
+        release = resolve;
+    });
+    sendQueues.set(chatSession, previous.then(() => turn));
+
+    let finished = null;
+    try {
+        await raceDeadline(previous, deadline - Date.now(), timeoutMs);
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new GeminiTimeoutError(`Gemini timed out after ${timeoutMs}ms`);
+
+        const controller = new AbortController();
+        const request = chatSession.sendMessage(prompt, { timeout: remaining, signal: controller.signal });
+        finished = request.then(() => {}, () => {});
+        return await raceDeadline(request, remaining, timeoutMs, () => controller.abort());
+    } finally {
+        // 다음 요청은 SDK 요청이 실제로 끝난 뒤에 보낸다(끊은 요청은 곧바로 끝난다). 먼저 보내면 SDK 가
+        // 끊긴 요청의 오류를 그 요청에 던진다.
+        release(finished);
+    }
+}
+
 /**
  * Gemini 모델 + 세션 관리자 생성
  * @returns {{ model, getChatSession }}
@@ -174,4 +235,12 @@ function createGeminiManager() {
     return { model, getChatSession };
 }
 
-module.exports = { createGeminiManager, sanitizeModelText, SYSTEM_INSTRUCTION, DEFAULT_CHAT_HISTORY };
+module.exports = {
+    createGeminiManager,
+    sanitizeModelText,
+    sendWithTimeout,
+    isGeminiTimeout,
+    GeminiTimeoutError,
+    SYSTEM_INSTRUCTION,
+    DEFAULT_CHAT_HISTORY
+};

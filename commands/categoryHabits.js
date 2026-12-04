@@ -5,7 +5,7 @@
 const { getUserRecords, getUserProfile, hidesInSharedRoom } = require('../modules/appFirebase');
 const { getMapping, getDisplayName, buildIdentityKey } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
-const { sanitizeModelText } = require('../utils/gemini');
+const { sanitizeModelText, sendWithTimeout } = require('../utils/gemini');
 const {
     countDietPhotos,
     summarizeDayDiet,
@@ -45,10 +45,16 @@ function recentBar(recent, days) {
     return recent.length === 0 ? NO_RECENT_RECORDS : progressBar(days);
 }
 
-async function getAiCoaching(getChatSession, sessionKey, prompt) {
+// 부르는 쪽이 시간을 정하지 않아도 멈춘 Gemini 가 현황 답까지 붙잡지 않게 하는 상한.
+const DEFAULT_COACHING_TIMEOUT_MS = 40000;
+
+/**
+ * 시간을 넘기면 오류일 때처럼 null 을 돌려 코칭 줄만 빠지고 현황은 그대로 나가게 한다.
+ */
+async function getAiCoaching(getChatSession, sessionKey, prompt, timeoutMs = DEFAULT_COACHING_TIMEOUT_MS) {
     try {
         const session = getChatSession(sessionKey);
-        const result = await session.sendMessage(prompt);
+        const result = await sendWithTimeout(session, prompt, timeoutMs);
         return sanitizeModelText(result.response.text()).slice(0, 180);
     } catch (error) {
         console.warn('[CategoryHabits] AI coaching failed:', error.message);
@@ -56,7 +62,7 @@ async function getAiCoaching(getChatSession, sessionKey, prompt) {
     }
 }
 
-async function handleDiet(user, getChatSession = null, { todayStr = getKstDateStr() } = {}) {
+async function handleDiet(user, getChatSession = null, { todayStr = getKstDateStr(), coachingTimeoutMs } = {}) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -106,7 +112,8 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
         const coaching = await getAiCoaching(
             getChatSession,
             `diet:${buildIdentityKey(user)}`,
-            `${displayName}의 최근 식단 기록(등급은 앱의 체크 5개 기준: 채소·단백질·초가공·탄수화물·나트륨, 5개 통과 S ~ 0개 F):\n${lines.join('\n')}\n\n식단 코칭을 두 문장 이내로 해 주세요.`
+            `${displayName}의 최근 식단 기록(등급은 앱의 체크 5개 기준: 채소·단백질·초가공·탄수화물·나트륨, 5개 통과 S ~ 0개 F):\n${lines.join('\n')}\n\n식단 코칭을 두 문장 이내로 해 주세요.`,
+            coachingTimeoutMs
         );
 
         if (coaching) {
@@ -117,7 +124,11 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
     return msg;
 }
 
-async function handleExercise(user, getChatSession = null, { todayStr = getKstDateStr(), sharedRoom = false } = {}) {
+async function handleExercise(
+    user,
+    getChatSession = null,
+    { todayStr = getKstDateStr(), sharedRoom = false, coachingTimeoutMs } = {}
+) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -166,7 +177,8 @@ async function handleExercise(user, getChatSession = null, { todayStr = getKstDa
         const coaching = await getAiCoaching(
             getChatSession,
             `exercise:${buildIdentityKey(user)}`,
-            `${displayName}의 최근 운동 기록:\n${lines.join('\n')}\n\n운동 코칭을 두 문장 이내로 해 주세요.`
+            `${displayName}의 최근 운동 기록:\n${lines.join('\n')}\n\n운동 코칭을 두 문장 이내로 해 주세요.`,
+            coachingTimeoutMs
         );
 
         if (coaching) {
@@ -177,7 +189,11 @@ async function handleExercise(user, getChatSession = null, { todayStr = getKstDa
     return msg;
 }
 
-async function handleMind(user, getChatSession = null, { todayStr = getKstDateStr(), sharedRoom = false } = {}) {
+async function handleMind(
+    user,
+    getChatSession = null,
+    { todayStr = getKstDateStr(), sharedRoom = false, coachingTimeoutMs } = {}
+) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -257,7 +273,8 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
         const coaching = await getAiCoaching(
             getChatSession,
             `mind:${buildIdentityKey(user)}`,
-            `${displayName}의 최근 마음 기록:\n${lines.join('\n')}\n\n마음 건강 코칭을 두 문장 이내로 해 주세요.`
+            `${displayName}의 최근 마음 기록:\n${lines.join('\n')}\n\n마음 건강 코칭을 두 문장 이내로 해 주세요.`,
+            coachingTimeoutMs
         );
 
         if (coaching) {

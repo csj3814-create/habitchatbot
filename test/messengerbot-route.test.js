@@ -605,13 +605,17 @@ test('messengerbot coach context skips the document saved by opening the app and
 });
 
 test('messengerbot hands !운동 and !마음 the group-room privacy rule', async () => {
+    let dietOptions = null;
     let options = null;
     let mindOptions = null;
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),
         buildRouterMocks({
             '../commands/categoryHabits': {
-                handleDiet: async () => 'DIET',
+                handleDiet: async (user, getChatSession, opts) => {
+                    dietOptions = opts;
+                    return 'DIET';
+                },
                 handleExercise: async (user, getChatSession, opts) => {
                     options = opts;
                     return 'EXERCISE';
@@ -626,12 +630,17 @@ test('messengerbot hands !운동 and !마음 the group-room privacy rule', async
     const router = createMessengerbotRouter({ getChatSession: () => null });
     const response = await postJsonToRouter(router, { room: 'open-chat', msg: '!운동', sender: '김해빛' });
     assert.equal(response.json.reply, 'EXERCISE');
-    assert.deepEqual(options, { sharedRoom: true });
+    // 코칭은 자유 질문과 같은 40초까지만 기다린다(폰은 60초에 포기한다).
+    assert.deepEqual(options, { sharedRoom: true, coachingTimeoutMs: 40000 });
 
     // 마음을 숨긴 회원의 잔 시간을 빼려면 !마음 도 방에서 온 것을 알아야 한다.
     const mind = await postJsonToRouter(router, { room: 'open-chat', msg: '!마음', sender: '김해빛' });
     assert.equal(mind.json.reply, 'MIND');
-    assert.deepEqual(mindOptions, { sharedRoom: true });
+    assert.deepEqual(mindOptions, { sharedRoom: true, coachingTimeoutMs: 40000 });
+
+    const diet = await postJsonToRouter(router, { room: 'open-chat', msg: '!식단', sender: '김해빛' });
+    assert.equal(diet.json.reply, 'DIET');
+    assert.deepEqual(dietOptions, { coachingTimeoutMs: 40000 });
 });
 
 test('messengerbot answers 200 with an apology when something fails, so the phone still posts it', async () => {

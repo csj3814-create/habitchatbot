@@ -4,7 +4,6 @@
 
 const { Router } = require('express');
 const axios = require('axios');
-const { GoogleGenerativeAIAbortError } = require('@google/generative-ai');
 const { buildStudentAddressPrompt } = require('../utils/addressing');
 
 const {
@@ -14,7 +13,7 @@ const {
     buildKakaoConnectCardResponse
 } = require('../utils/kakaoTemplate');
 const { createChatIdentity } = require('../utils/chatIdentity');
-const { sanitizeModelText } = require('../utils/gemini');
+const { sanitizeModelText, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
 const { renderCoachReply } = require('../utils/videoCatalog');
 const { handleToday } = require('../commands/today');
 const { handleMyHabits } = require('../commands/myHabits');
@@ -83,29 +82,14 @@ function delay(ms) {
 const SYNC_GEMINI_TIMEOUT_MS = 4000;
 // 콜백 URL 은 5분 동안 한 번만 쓸 수 있다(카카오 AI 챗봇 콜백 가이드). Gemini 가 멈춰도 그 안에 답을 보낸다.
 const CALLBACK_GEMINI_TIMEOUT_MS = 45000;
+// !식단·!운동·!마음 은 콜백 없이 바로 답한다. 앱 기록을 읽을 몫을 남기고 코칭은 3초까지만 기다린다.
+// 넘기면 코칭 줄만 빼고 현황은 그대로 보낸다.
+const CATEGORY_COACHING_TIMEOUT_MS = 3000;
 const GEMINI_TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요. 잠시 뒤 다시 질문해 주세요.';
+const MEDIA_WITHOUT_CALLBACK_REPLY = '사진 분석은 지금 바로 할 수 없어요. 잠시 뒤 다시 올려 주세요.';
 
-class GeminiTimeoutError extends Error {}
-
-function isGeminiTimeout(error) {
-    return error instanceof GeminiTimeoutError || error instanceof GoogleGenerativeAIAbortError;
-}
-
-/**
- * SDK 의 timeout 은 Gemini 요청 자체를 끊는다. 같은 세션은 앞 요청이 끝나야 다음을 보내고 그 기다림은 SDK
- * 타이머에 들어가지 않으므로, 여기 타이머로 정한 시간 안에 끝나는 것을 보장한다.
- */
-async function sendWithTimeout(chatSession, prompt, timeoutMs) {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new GeminiTimeoutError(`Gemini timed out after ${timeoutMs}ms`)), timeoutMs);
-    });
-    try {
-        return await Promise.race([chatSession.sendMessage(prompt, { timeout: timeoutMs }), timeout]);
-    } finally {
-        clearTimeout(timer);
-    }
-}
+// 허용 목록을 실제 카카오 콜백 주소와 맞춰 보려고 받아들인 콜백 호스트를 프로세스당 한 번 남긴다.
+let callbackHostLogged = false;
 
 /**
  * 콜백 답을 POST 해도 되는 주소인지. /api/chat 본문은 인증이 없어 아무 주소나 넣을 수 있다(내부 주소로 서버가
@@ -220,16 +204,18 @@ function createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedIma
             return res.status(200).json(cmdResponse(await handleHbt(user)));
         }
 
+        const categoryOptions = { coachingTimeoutMs: CATEGORY_COACHING_TIMEOUT_MS };
+
         if (actualQuestion === '식단') {
-            return res.status(200).json(cmdResponse(await handleDiet(user, getChatSession)));
+            return res.status(200).json(cmdResponse(await handleDiet(user, getChatSession, categoryOptions)));
         }
 
         if (actualQuestion === '운동') {
-            return res.status(200).json(cmdResponse(await handleExercise(user, getChatSession)));
+            return res.status(200).json(cmdResponse(await handleExercise(user, getChatSession, categoryOptions)));
         }
 
         if (actualQuestion === '마음') {
-            return res.status(200).json(cmdResponse(await handleMind(user, getChatSession)));
+            return res.status(200).json(cmdResponse(await handleMind(user, getChatSession, categoryOptions)));
         }
 
         // `!공유` now hands the member into the app's own share card rather than
@@ -315,14 +301,31 @@ ${buildStudentAddressPrompt(user.displayName)}
 
 사용자 메시지: ${actualQuestion}`;
 
-        await checkAndLogHabits(user.userId, actualQuestion);
-        const chatSession = getChatSession(`kakao:${user.userId}`);
+        // 기다리지 않는다. 습관 기록은 Realtime Database 쓰기라 연결이 끊긴 동안은 끝나지 않을 수 있고, 그러면
+        // 카카오 5초 안에 보내야 할 콜백 응답과 Gemini 타이머가 모두 밀린다.
+        checkAndLogHabits(user.userId, actualQuestion).catch((error) => {
+            console.error('[Kakao] Habit log failed:', error.message);
+        });
 
         // 허용하지 않은 주소면 콜백을 쓰지 않고 아래에서 바로 답한다. 주소 전체(일회용 토큰)가 아니라 호스트만 남긴다.
         const useCallback = Boolean(callbackUrl) && isAllowedKakaoCallbackUrl(callbackUrl);
         if (callbackUrl && !useCallback) {
             console.warn(`[Kakao] Ignored a callbackUrl outside the allowlist (host: ${describeUrlHost(callbackUrl)})`);
         }
+        if (useCallback && !callbackHostLogged) {
+            callbackHostLogged = true;
+            console.info(`[Kakao] Accepted callback host: ${describeUrlHost(callbackUrl)}`);
+        }
+
+        // 사진은 콜백 경로에서만 내려받아 Gemini 에 넘긴다. 콜백을 쓸 수 없으면 받지도 않은 사진을 분석하게 하지 않는다.
+        if (isMedia && !useCallback) {
+            return res.status(200).json({
+                version: '2.0',
+                template: { outputs: [{ simpleText: { text: MEDIA_WITHOUT_CALLBACK_REPLY } }] }
+            });
+        }
+
+        const chatSession = getChatSession(`kakao:${user.userId}`);
 
         if (useCallback) {
             res.status(200).json({

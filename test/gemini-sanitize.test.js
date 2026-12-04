@@ -178,3 +178,67 @@ test('the coach has no Google Search grounding and sends weather questions to a 
     assert.match(SYSTEM_INSTRUCTION, /날씨 앱으로 날씨와 미세먼지를 먼저 확인/);
     assert.match(SYSTEM_INSTRUCTION, /날씨나 수치를 지어내지 마세요/);
 });
+
+// 같은 세션에는 한 번에 한 요청만 보내고, 줄 서서 기다린 시간도 그 요청의 시간에 들어간다.
+test('a send queued behind another on the same session gets only what is left of its own budget', async () => {
+    const { sendWithTimeout } = require('../utils/gemini');
+    const sent = {};
+    const sessionTaking = (ms) => ({
+        sendMessage: (prompt, options) => {
+            sent[prompt] = { at: Date.now(), timeout: options.timeout };
+            return new Promise((resolve) => setTimeout(() => resolve({ response: { text: () => prompt } }), ms));
+        }
+    });
+    const session = sessionTaking(100);
+    const startedAt = Date.now();
+
+    await Promise.all([
+        sendWithTimeout(session, 'first', 1000),
+        sendWithTimeout(session, 'second', 1000),
+        sendWithTimeout(sessionTaking(10), 'elsewhere', 1000)
+    ]);
+
+    // 다른 세션은 기다리지 않는다.
+    assert.ok(sent.elsewhere.at - startedAt < 50, `elsewhere sent after ${sent.elsewhere.at - startedAt}ms`);
+    // 둘째 요청은 첫 요청이 끝난 뒤에 보내고, 기다린 만큼 줄어든 시간을 SDK 에 준다.
+    const waited = sent.second.at - startedAt;
+    assert.ok(waited >= 90, `second sent after ${waited}ms`);
+    assert.ok(sent.second.timeout <= 1000 - waited + 5 && sent.second.timeout > 800, `timeout ${sent.second.timeout}ms`);
+});
+
+// 실제 SDK ChatSession 에 가짜 fetch 를 붙였다(밖으로 나가는 요청은 없다). 끊긴 요청이 조금 늦게 끝나도
+// (응답 본문을 읽던 중 끊긴 경우 등) 다음 요청이 SDK 로부터 그 요청의 AbortError 를 넘겨받지 않아야 한다.
+test('the next send on a session waits until a cut-off request has really ended', async (t) => {
+    const realFetch = globalThis.fetch;
+    t.after(() => {
+        globalThis.fetch = realFetch;
+    });
+    const questions = [];
+    globalThis.fetch = async (url, options) => {
+        if (!String(url).includes('generativelanguage.googleapis.com')) throw new Error(`unexpected request to ${url}`);
+        const question = JSON.parse(options.body).contents.at(-1).parts[0].text;
+        questions.push(question);
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(resolve, questions.length === 1 ? 300 : 10);
+            options.signal.addEventListener('abort', () => {
+                clearTimeout(timer);
+                setTimeout(() => reject(new DOMException('This operation was aborted', 'AbortError')), 20);
+            });
+        });
+        return new Response(JSON.stringify({
+            candidates: [{ content: { role: 'model', parts: [{ text: `answer to ${question}` }] }, finishReason: 'STOP' }]
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const { createGeminiManager, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
+    const session = createGeminiManager().getChatSession('kakao:queue-test');
+
+    const first = sendWithTimeout(session, 'first', 100);
+    const second = sendWithTimeout(session, 'second', 1000);
+    await assert.rejects(first, (error) => isGeminiTimeout(error));
+    assert.equal((await second).response.text(), 'answer to second');
+
+    assert.deepEqual(questions, ['first', 'second']);
+    const history = JSON.stringify(await session.getHistory());
+    assert.doesNotMatch(history, /first/);
+    assert.match(history, /answer to second/);
+});

@@ -241,16 +241,19 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
                 return res.json({ reply: await handleYoutubeRecommendation() });
             }
 
+            // 코칭도 자유 질문과 같은 시간까지만 기다린다. 넘기면 코칭 줄만 빼고 현황은 그대로 보낸다.
+            const coaching = { coachingTimeoutMs: GEMINI_TIMEOUT_MS };
+
             if (command === '식단') {
-                return res.json({ reply: await handleDiet(user, getChatSession) });
+                return res.json({ reply: await handleDiet(user, getChatSession, coaching) });
             }
 
             if (command === '운동') {
-                return res.json({ reply: await handleExercise(user, getChatSession, { sharedRoom: true }) });
+                return res.json({ reply: await handleExercise(user, getChatSession, { ...coaching, sharedRoom: true }) });
             }
 
             if (command === '마음') {
-                return res.json({ reply: await handleMind(user, getChatSession, { sharedRoom: true }) });
+                return res.json({ reply: await handleMind(user, getChatSession, { ...coaching, sharedRoom: true }) });
             }
 
             // No habit-keyword logging on this path. The privacy policy for the
