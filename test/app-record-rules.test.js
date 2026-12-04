@@ -70,6 +70,14 @@ test('a day the app awarded counts even without photos or lists', () => {
         awardedPoints: { mindPoints: 10 }
     };
     assert.equal(hasMind(hiddenMind), true);
+    // v632(12-02) 전에 숨긴 날은 감사일기를 썼다는 표시가 없다. 앱도 셀 수 없다.
+    assert.equal(hasGratitude(hiddenMind), false);
+
+    // v632부터는 맨 위 칸 gratitudeWritten:true 로 썼다는 것이 남는다.
+    assert.equal(hasGratitude({ ...hiddenMind, date: '2026-12-03', gratitudeWritten: true }), true);
+    assert.equal(hasGratitude({ ...hiddenMind, date: '2026-12-03', gratitudeWritten: 'yes' }), false);
+    assert.equal(hasGratitude({ date: '2026-12-03', sleepAndMind: { gratitude: '   ' } }), false);
+    assert.equal(hasGratitude({ date: '2026-12-03', sleepAndMind: { gratitudeJournal: '고마워요' } }), true);
 });
 
 test('records without awardedPoints are still judged by their photos and lists', () => {
@@ -211,6 +219,40 @@ test('!마음 shows the sleep hours, and the coach never gets an empty day line'
     const habits = await loadMyHabitsWithProfile(async () => ({}), records)({ displayName: '김해빛' }, { todayStr: '2026-12-03' });
     assert.match(habits, /수면: 7시간\(워치\)/);
     assertNoEmptyValues(habits, []);
+});
+
+// 마음 공유를 끈 회원이 일주일 내내 감사일기를 썼다(앱 v632). 기록 문서의 글은 빈 값이고
+// 맨 위 칸 gratitudeWritten 만 남는다.
+const HIDDEN_GRATITUDE_WEEK = ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03']
+    .map((date) => ({
+        date,
+        diet: { lunchUrl: 'https://example.com/l.jpg' },
+        exercise: { cardioList: [{ imageUrl: 'https://example.com/c.jpg' }] },
+        sleepAndMind: { sleepImageUrl: 'https://example.com/z.jpg', gratitude: '' },
+        gratitudeWritten: true,
+        shareSettings: { hideMind: true },
+        awardedPoints: { dietPoints: 10, exercisePoints: 10, mindPoints: 20 }
+    }));
+
+test('a gratitude journal written with mind sharing off still counts, without any of its text', async () => {
+    const options = { todayStr: '2026-12-03' };
+    const member = { displayName: '김해빛' };
+
+    for (const sharedRoom of [true, false]) {
+        const habits = await loadMyHabitsWithProfile(async () => ({}), HIDDEN_GRATITUDE_WEEK)(member, { ...options, sharedRoom });
+        assert.match(habits, /감사: █{7} 7\/7일/);
+        // 감사가 0일로 잡혀 '감사 쪽을 조금 더 챙기면'이라고 권하던 것이 없어진다.
+        assert.doesNotMatch(habits, /감사 쪽을/);
+        // 공개된 글이 없으니 인용하지 않는다(빈 따옴표도 없다).
+        assert.match(habits, /감사: 기록 있음/);
+        assert.doesNotMatch(habits, /감사: "/);
+    }
+
+    const { prompts, getChatSession } = recordingCoach();
+    const mind = await loadCategoryHabits(HIDDEN_GRATITUDE_WEEK).handleMind(member, getChatSession, options);
+    assert.match(mind, /감사: █{7} 7\/7일/);
+    assert.match(mind, /감사 기록 있음/);
+    assert.match(prompts[0], /2026-12-03: 수면, 감사/);
 });
 
 test('the streak comes from the member document, not from the records that were loaded', () => {

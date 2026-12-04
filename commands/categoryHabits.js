@@ -208,7 +208,8 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
         if (sleep) {
             msg += `수면 시간: ${sleep}\n`;
         }
-        if (latest.sleepAndMind.gratitude) {
+        // 마음 공유를 끈 날의 감사일기(gratitudeWritten)도 건수로는 센다. 글은 내보내지 않는다.
+        if (hasGratitude(latest)) {
             msg += `감사 기록 있음\n`;
         }
         if (latest.sleepAndMind.meditationDone) {
@@ -219,14 +220,13 @@ async function handleMind(user, getChatSession = null, { todayStr = getKstDateSt
     if (getChatSession) {
         // 세부가 하나도 없는 날은 넘기지 않는다. '날짜: ' 빈 줄은 기록 없는 날처럼 읽힌다.
         const lines = records
-            .filter(record => record.sleepAndMind)
             .map(record => {
                 const parts = [];
                 const sleep = describeSleep(record);
                 if (sleep) parts.push(`수면 ${sleep}`);
                 else if (hasSleep(record)) parts.push('수면');
-                if (record.sleepAndMind?.gratitude) parts.push('감사');
-                if (record.sleepAndMind?.meditationDone) parts.push('명상');
+                if (hasGratitude(record)) parts.push('감사');
+                if (hasMeditation(record)) parts.push('명상');
                 return parts.length > 0 ? `${record.date}: ${parts.join(', ')}` : null;
             })
             .filter(Boolean);

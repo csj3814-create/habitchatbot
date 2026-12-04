@@ -36,6 +36,9 @@ const {
     hasDiet,
     hasExercise,
     hasMind,
+    hasSleep,
+    hasGratitude,
+    hasMeditation,
     getKstDateStr,
     recordsInLastDays,
     resolveMemberToday,
@@ -285,18 +288,12 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
                             if (exercise.length > 0) parts.push(`운동: ${exercise.join(', ')}`);
                         }
 
-                        if (latest.sleepAndMind) {
-                            const mind = [];
-                            if (latest.sleepAndMind.sleepImageUrl) mind.push('수면');
-                            if (latest.sleepAndMind.meditationDone) mind.push('명상');
-                            if (
-                                latest.sleepAndMind.gratitudeJournal ||
-                                latest.sleepAndMind.gratitude
-                            ) {
-                                mind.push('감사');
-                            }
-                            if (mind.length > 0) parts.push(`마음: ${mind.join(', ')}`);
-                        }
+                        // 워치 밤잠(sleepSync)과 마음 공유를 끈 날의 감사일기(gratitudeWritten)도 센다.
+                        const mind = [];
+                        if (hasSleep(latest)) mind.push('수면');
+                        if (hasMeditation(latest)) mind.push('명상');
+                        if (hasGratitude(latest)) mind.push('감사');
+                        if (mind.length > 0) parts.push(`마음: ${mind.join(', ')}`);
 
                         // 체중·혈당은 넣지 않는다. 답이 약 200명이 보는 방에 그대로 올라간다.
 

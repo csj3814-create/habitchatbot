@@ -891,7 +891,8 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
                 hasDiet: (record) => Boolean(record.diet),
                 hasExercise: (record) => Boolean(record.exercise),
                 hasSleep: () => false,
-                hasGratitude: (record) => Boolean(record.sleepAndMind?.gratitude),
+                // 감사 판정은 실제 규칙을 쓴다(마음 공유를 끈 날의 gratitudeWritten 포함).
+                hasGratitude: require('../modules/statsHelpers').hasGratitude,
                 hasMeditation: () => false,
                 describeSleep: () => null,
                 getKstDateStr: () => '2026-06-02',

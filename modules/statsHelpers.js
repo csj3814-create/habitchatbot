@@ -4,8 +4,9 @@
  */
 
 // 앱 서버가 그날 기록에 매긴 결과(daily_logs.awardedPoints, 옛 기록은 awarded). 걸음수 8,000보,
-// Health Connect 로 들어온 수면, 마음 공유를 끈 회원의 감사일기처럼 사진·목록 없이 인정되는
-// 기록이 거기에만 남는다(habitschool functions/points-utils.js).
+// Health Connect 로 들어온 수면처럼 사진·목록 없이 인정되는 기록이 거기에 남는다
+// (habitschool functions/points-utils.js). 마음 공유를 끈 날의 감사일기는 v632(2026-12-02)부터
+// 맨 위 칸 gratitudeWritten 에도 남는다(hasGratitude).
 // 앱은 v627(2026-11-30)부터 '기록한 날 = 포인트 받은 날'이다. 그래서 맵이 있으면 그 분야 값만
 // 따른다 — 사진이 있어도 포인트가 없으면(그저께 이전 날짜에 올린 사진 등) 기록이 아니다.
 // 사진·목록으로 보는 판정은 맵이 없는 옛 기록에만 쓴다.
@@ -38,7 +39,12 @@ const hasExercise = r => (getAwardMap(r)
     : !!(r.exercise && ((r.exercise.cardioList?.length > 0) || (r.exercise.strengthList?.length > 0))));
 // 수면·감사·명상은 무엇을 남겼는지 세는 내용 집계라 포인트와 상관없이 본다.
 const hasSleep = r => !!r.sleepAndMind?.sleepImageUrl || hasSyncedSleep(r);
-const hasGratitude = r => !!r.sleepAndMind?.gratitude;
+// 마음 공유를 끈 날은 sleepAndMind.gratitude 가 빈 글이고(앱 2026-07-09부터) 원문은 회원만 읽는
+// 하위 문서에 있다. v632(2026-12-02)부터 앱이 맨 위 칸 gratitudeWritten:true 로 '썼다'는 것만 남긴다
+// (habitschool functions/points-utils.js, monthly-coaching.js 와 같은 기준). 12-02 이전에 숨긴 날은
+// 표시가 없어 셀 수 없다. 앱도 같다. 이 판정은 건수용이고, 글을 인용하는 곳은 공개된 글만 쓴다.
+const hasGratitude = r => !!String(r.sleepAndMind?.gratitude || r.sleepAndMind?.gratitudeJournal || '').trim()
+    || r.gratitudeWritten === true;
 const hasMeditation = r => !!r.sleepAndMind?.meditationDone;
 // 마음 분야는 맵이 있으면 마음 점수만 본다. 위 내용 집계를 더하면 포인트 없는 날이 마음 기록이 된다.
 const hasMind = r => (getAwardMap(r)

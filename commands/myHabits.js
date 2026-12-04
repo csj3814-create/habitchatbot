@@ -120,17 +120,18 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         msg += `수면: ${sleep}\n`;
     }
 
-    if (latest.sleepAndMind?.gratitude) {
+    if (hasGratitude(latest)) {
+        // 인용은 기록 문서에 공개된 글(sleepAndMind.gratitude)만 쓴다. 마음 공유를 끈 날은 그 글이 비어
+        // 있고 gratitudeWritten(앱 v632)만 남으므로 '기록 있음'으로 둔다.
         // 단톡방에서 회원 설정을 알 수 없으면 인용하지 않는다. 숨긴 회원의 문장이 방에 나가면 되돌릴 수 없다.
         // 읽기 실패뿐 아니라 회원 문서가 없을 때도 그렇다: 앱은 30일 보관(탈퇴 유예) 중인 회원의
         // users 문서를 account_holds 로 옮기고 daily_logs 는 남긴다(habitschool functions/account-deletion.js).
-        const quoteAllowed = !sharedRoom || (profileLoaded && profile && !normalizeShareSettings(
+        const publicText = typeof latest.sleepAndMind?.gratitude === 'string' ? latest.sleepAndMind.gratitude.trim() : '';
+        const quoteAllowed = publicText && (!sharedRoom || (profileLoaded && profile && !normalizeShareSettings(
             resolveEffectiveShareSettings(latest.shareSettings, profile?.settings?.shareSettings)
-        ).hideMind);
+        ).hideMind));
         if (quoteAllowed) {
-            const gratitude = latest.sleepAndMind.gratitude.length > 30
-                ? `${latest.sleepAndMind.gratitude.slice(0, 30)}...`
-                : latest.sleepAndMind.gratitude;
+            const gratitude = publicText.length > 30 ? `${publicText.slice(0, 30)}...` : publicText;
             msg += `감사: "${gratitude}"\n`;
         } else {
             msg += '감사: 기록 있음\n';

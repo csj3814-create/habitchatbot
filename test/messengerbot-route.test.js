@@ -469,37 +469,52 @@ test('messengerbot keeps weight and glucose out of the group room', async () => 
     assert.doesNotMatch(capturedPrompt, /체중|혈당|71\.4|132/);
 });
 
-test('messengerbot coach context counts the last 3 calendar days, not the last 3 records', async () => {
-    async function promptFor(records) {
-        let capturedPrompt = null;
-        const { createMessengerbotRouter } = loadWithMocks(
-            path.join(__dirname, '..', 'routes', 'messengerbot.js'),
-            buildRouterMocks({
-                '../modules/appFirebase': { getUserRecords: async () => records },
-                '../modules/userMapping': {
-                    getMapping: async () => ({ googleUid: 'app-user-1' }),
-                    getDisplayName: (user) => user.displayName
-                },
-                '../modules/statsHelpers': {
-                    ...require('../modules/statsHelpers'),
-                    getKstDateStr: () => '2026-12-03'
-                }
-            })
-        );
-        const router = createMessengerbotRouter({
-            getChatSession() {
-                return {
-                    async sendMessage(prompt) {
-                        capturedPrompt = prompt;
-                        return { response: { text: () => 'AI' } };
-                    }
-                };
+// 연결된 회원이 자유 질문을 했을 때 코치에게 가는 프롬프트. 오늘은 2026-12-03 이다.
+async function promptFor(records) {
+    let capturedPrompt = null;
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks({
+            '../modules/appFirebase': { getUserRecords: async () => records },
+            '../modules/userMapping': {
+                getMapping: async () => ({ googleUid: 'app-user-1' }),
+                getDisplayName: (user) => user.displayName
+            },
+            '../modules/statsHelpers': {
+                ...require('../modules/statsHelpers'),
+                getKstDateStr: () => '2026-12-03'
             }
-        });
-        await postJsonToRouter(router, { room: 'open-chat', msg: '잘하고 있나요?', sender: '김해빛' });
-        return capturedPrompt;
-    }
+        })
+    );
+    const router = createMessengerbotRouter({
+        getChatSession() {
+            return {
+                async sendMessage(prompt) {
+                    capturedPrompt = prompt;
+                    return { response: { text: () => 'AI' } };
+                }
+            };
+        }
+    });
+    await postJsonToRouter(router, { room: 'open-chat', msg: '잘하고 있나요?', sender: '김해빛' });
+    return capturedPrompt;
+}
 
+test('messengerbot coach context counts watch sleep and a gratitude journal written with mind sharing off', async () => {
+    const prompt = await promptFor([{
+        date: '2026-12-03',
+        sleepAndMind: {
+            sleepHours: 7,
+            sleepSync: { source: 'health_connect', wakeDate: '2026-12-03', sleepHours: 7 },
+            gratitude: ''
+        },
+        gratitudeWritten: true,
+        awardedPoints: { mindPoints: 20 }
+    }]);
+    assert.match(prompt, /마음: 수면, 감사/);
+});
+
+test('messengerbot coach context counts the last 3 calendar days, not the last 3 records', async () => {
     const lunch = { diet: { lunchUrl: 'https://example.com/l.jpg' }, awardedPoints: { diet: true } };
 
     const recent = await promptFor([
