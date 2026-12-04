@@ -882,17 +882,20 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
         {
             './appFirebase': {
                 getUserProfilesByIds: async (uids) => {
-                    assert.deepEqual(uids, ['profile-uid', 'mapping-uid', 'email-uid', 'fallback-uid']);
+                    assert.deepEqual(uids, ['profile-uid', 'mapping-uid', 'email-uid', 'fallback-uid', 'no-doc-uid']);
                     return {
                         profiles: {
                             'profile-uid': {
                                 customDisplayName: '프로필이름',
                                 email: 'profile@example.com'
                             },
+                            // 이름 칸이 비어 있는 회원 문서
+                            'mapping-uid': {},
                             'email-uid': {
                                 displayName: '사용자',
                                 email: 'emailuser@example.com'
-                            }
+                            },
+                            'fallback-uid': {}
                         },
                         failedUids: new Set()
                     };
@@ -904,6 +907,11 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
                         googleUid: 'mapping-uid',
                         displayName: '매핑이름',
                         googleEmail: 'mapping@example.com'
+                    },
+                    two: {
+                        googleUid: 'no-doc-uid',
+                        displayName: '카톡닉',
+                        googleEmail: 'secret.mail@example.com'
                     }
                 })
             }
@@ -914,14 +922,17 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
         { uid: 'profile-uid', displayName: '참여자 1' },
         { uid: 'mapping-uid' },
         { uid: 'email-uid' },
-        { uid: 'fallback-uid' }
+        { uid: 'fallback-uid' },
+        { uid: 'no-doc-uid', displayName: '옛실명' }
     ]);
 
     assert.deepEqual(labels, {
         'profile-uid': '프로필이름',
         'mapping-uid': '매핑이름',
         'email-uid': '계정 emailuser',
-        'fallback-uid': 'ID fallback'
+        'fallback-uid': 'ID fallback',
+        // 회원 문서가 없다(30일 보관 중이면 앱이 account_holds 로 옮긴다). 이름 숨김을 모르니 못 읽은 것과 같다.
+        'no-doc-uid': '익명 학생'
     });
 });
 
@@ -1100,6 +1111,35 @@ test('the group room quotes gratitude only when the member shares their mind', a
     assert.doesNotMatch(heldRoom, quote);
     assert.match(heldRoom, /감사: 기록 있음/);
     assert.match(await held({ displayName: '김해빛' }), quote);
+});
+
+// 앱 갤러리는 2026-07-11~10-15 에 쓴 감사일기와 영어 앱(gratitudeLocale 'en')에서 10-21 전에 쓴 글을
+// 싣지 않는다(habitschool functions/gallery-posts.js). 공개된 적 없는 글이라 방에도 인용하지 않는다.
+test('the group room never quotes gratitude from the days the app keeps it unpublished', async () => {
+    const quote = /감사: "가족과 저녁을/;
+    const member = { displayName: '김해빛' };
+    const options = { todayStr: '2026-12-03' };
+
+    for (const record of [
+        { ...PRIVATE_RECORD, date: '2026-09-20' },
+        { ...PRIVATE_RECORD, date: '2026-10-18', gratitudeLocale: 'en' }
+    ]) {
+        const handleMyHabits = loadMyHabitsForPrivacy({ record, profile: {} });
+        const room = await handleMyHabits(member, { ...options, sharedRoom: true });
+        assert.doesNotMatch(room, quote, record.date);
+        assert.match(room, /감사: 기록 있음/, record.date);
+        // 1:1 에서는 본인에게 그대로 보인다.
+        assert.match(await handleMyHabits(member, options), quote, record.date);
+    }
+
+    // 같은 10-18 이라도 한국어 앱의 글은 앱이 싣는다(10-16 부터). 영어 앱은 10-21 부터.
+    for (const record of [
+        { ...PRIVATE_RECORD, date: '2026-10-18' },
+        { ...PRIVATE_RECORD, date: '2026-10-21', gratitudeLocale: 'en' }
+    ]) {
+        const room = await loadMyHabitsForPrivacy({ record, profile: {} })(member, { ...options, sharedRoom: true });
+        assert.match(room, quote, record.date);
+    }
 });
 
 test('handleBestRecords summarizes the previous Monday-Sunday top 3', async () => {

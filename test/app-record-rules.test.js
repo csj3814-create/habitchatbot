@@ -277,8 +277,15 @@ const WATCH_RUN_DAY = {
     exercise: { cardioList: [], strengthList: [], healthSessions: [WATCH_RUN] },
     awardedPoints: { exercisePoints: 10 }
 };
-// 오늘 앱을 열기만 해서 저장된 문서(v507). 2,000보라 포인트가 없다.
-const OPENED_APP_TODAY = { date: '2026-12-03', steps: { count: 2000 } };
+// 오늘 앱을 열기만 해서 저장된 문서(v507). 6분 걷기와 2,000보라 포인트가 없다. 워치 운동 목록이
+// 바뀌면 exercise.healthSessions 도 함께 저장되므로(habitschool js/health-connect-autosave.js)
+// exercise·sleepAndMind 칸이 있다고 해서 운동·마음을 한 날은 아니다.
+const OPENED_APP_TODAY = {
+    date: '2026-12-03',
+    exercise: { healthSessions: [{ label: '걷기', minutes: 6 }] },
+    steps: { count: 2000 },
+    sleepAndMind: {}
+};
 const HIDES_EXERCISE = { settings: { shareSettings: { hideExercise: true } } };
 const WATCH_DETAILS = /달리기|32분|5\.1km|9,200|153|167|331|페이스/;
 
@@ -325,6 +332,14 @@ test('!운동 shows the last day the app credited, and every coach line has cont
     assertNoEmptyValues('', coach.prompts);
 });
 
+test('!마음 shows the last day the app credited for mind, not the document saved by opening the app', async () => {
+    const mindDay = { date: '2026-12-02', sleepAndMind: { sleepHours: 7 }, awardedPoints: { mindPoints: 10 } };
+    const message = await loadCategoryHabits([mindDay, OPENED_APP_TODAY])
+        .handleMind({ displayName: '김해빛' }, null, { todayStr: '2026-12-03' });
+    assert.match(message, /마지막 기록: 2026-12-02\n수면 시간: 7시간\n/);
+    assertNoEmptyValues(message, []);
+});
+
 test('in the group room !운동 shows only a workout count when the member hides exercise or the setting is unknown', async () => {
     const member = { displayName: '김해빛' };
     const records = [{ ...WATCH_RUN_DAY, steps: { count: 9200 } }];
@@ -348,6 +363,61 @@ test('in the group room !운동 shows only a workout count when the member hides
     const direct = await loadCategoryHabits(records, { getUserProfile: async () => HIDES_EXERCISE })
         .handleExercise(member, null, { todayStr: '2026-12-03' });
     assert.match(direct, /운동: 달리기 32분 5\.1km, 걸음 9,200보/);
+});
+
+// 앱은 마음 공유(마음·감사일기)를 끄면 수면 시간까지 마음 칸 전체를 공개하지 않는다
+// (habitschool functions/gallery-posts.js). 단톡방에는 잤다는 것만 보인다.
+const SHORT_NIGHT_DAY = {
+    date: '2026-12-03',
+    sleepAndMind: { sleepHours: 4.5, sleepSync: { source: 'health_connect', wakeDate: '2026-12-03', sleepHours: 4.5 } },
+    awardedPoints: { mindPoints: 10 }
+};
+const HIDES_MIND = { settings: { shareSettings: { hideMind: true } } };
+const SLEEP_HOURS = /4시간 30분/;
+// 코치 줄에서 '수면' 뒤 같은 줄에 숫자가 오면 잔 시간이 나간 것이다.
+const SLEEP_WITH_NUMBER = /수면[^\n\d]*\d/;
+
+test('in the group room the sleep hours stay hidden when the member hides mind or the setting is unknown', async () => {
+    const member = { displayName: '김해빛' };
+    const room = { todayStr: '2026-12-03', sharedRoom: true };
+
+    for (const [label, records, getUserProfile] of [
+        ['account hideMind', [SHORT_NIGHT_DAY], async () => HIDES_MIND],
+        ['record hideMind only', [{ ...SHORT_NIGHT_DAY, shareSettings: { hideMind: true } }], async () => ({})],
+        ['profile read failure', [SHORT_NIGHT_DAY], async () => { throw new Error('UNAVAILABLE'); }],
+        ['no member document', [SHORT_NIGHT_DAY], async () => null]
+    ]) {
+        const { prompts, getChatSession } = recordingCoach();
+        const mind = await loadCategoryHabits(records, { getUserProfile }).handleMind(member, getChatSession, room);
+        assert.match(mind, /마지막 기록: 2026-12-03\n수면 기록 있음\n/, label);
+        assert.doesNotMatch(mind, /수면 시간/, label);
+        // 코칭 답도 방에 올라가므로 코치에게는 '수면'만 준다.
+        assert.match(prompts[0], /2026-12-03: 수면\n/, label);
+        assert.doesNotMatch(prompts[0], SLEEP_WITH_NUMBER, label);
+
+        const habits = await loadMyHabitsWithProfile(getUserProfile, records)(member, room);
+        assert.match(habits, /수면: 기록 있음\n/, label);
+        for (const text of [mind, habits, ...prompts]) assert.doesNotMatch(text, SLEEP_HOURS, label);
+    }
+
+    // 마음을 공개한 회원은 방에서도 보인다.
+    const shared = recordingCoach();
+    const sharedMind = await loadCategoryHabits([SHORT_NIGHT_DAY], { getUserProfile: async () => ({}) })
+        .handleMind(member, shared.getChatSession, room);
+    assert.match(sharedMind, /수면 시간: 4시간 30분\(워치\)/);
+    assert.match(shared.prompts[0], /2026-12-03: 수면 4시간 30분\(워치\)/);
+    assert.match(await loadMyHabitsWithProfile(async () => ({}), [SHORT_NIGHT_DAY])(member, room), /수면: 4시간 30분\(워치\)/);
+
+    // 숨긴 회원도 1:1 에서는 본인에게 보인다.
+    const direct = recordingCoach();
+    const directMind = await loadCategoryHabits([SHORT_NIGHT_DAY], { getUserProfile: async () => HIDES_MIND })
+        .handleMind(member, direct.getChatSession, { todayStr: '2026-12-03' });
+    assert.match(directMind, /수면 시간: 4시간 30분\(워치\)/);
+    assert.match(direct.prompts[0], /2026-12-03: 수면 4시간 30분\(워치\)/);
+    assert.match(
+        await loadMyHabitsWithProfile(async () => HIDES_MIND, [SHORT_NIGHT_DAY])(member, { todayStr: '2026-12-03' }),
+        /수면: 4시간 30분\(워치\)/
+    );
 });
 
 test('!내습관 skips the document saved by opening the app, and hides watch details in the room when asked', async () => {

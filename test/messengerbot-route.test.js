@@ -604,8 +604,9 @@ test('messengerbot coach context skips the document saved by opening the app and
     }
 });
 
-test('messengerbot hands !운동 the group-room privacy rule', async () => {
+test('messengerbot hands !운동 and !마음 the group-room privacy rule', async () => {
     let options = null;
+    let mindOptions = null;
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),
         buildRouterMocks({
@@ -615,7 +616,10 @@ test('messengerbot hands !운동 the group-room privacy rule', async () => {
                     options = opts;
                     return 'EXERCISE';
                 },
-                handleMind: async () => 'MIND'
+                handleMind: async (user, getChatSession, opts) => {
+                    mindOptions = opts;
+                    return 'MIND';
+                }
             }
         })
     );
@@ -623,6 +627,11 @@ test('messengerbot hands !운동 the group-room privacy rule', async () => {
     const response = await postJsonToRouter(router, { room: 'open-chat', msg: '!운동', sender: '김해빛' });
     assert.equal(response.json.reply, 'EXERCISE');
     assert.deepEqual(options, { sharedRoom: true });
+
+    // 마음을 숨긴 회원의 잔 시간을 빼려면 !마음 도 방에서 온 것을 알아야 한다.
+    const mind = await postJsonToRouter(router, { room: 'open-chat', msg: '!마음', sender: '김해빛' });
+    assert.equal(mind.json.reply, 'MIND');
+    assert.deepEqual(mindOptions, { sharedRoom: true });
 });
 
 test('messengerbot answers 200 with an apology when something fails, so the phone still posts it', async () => {

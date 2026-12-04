@@ -130,6 +130,8 @@ function hidesIdentity(profile, entry) {
  *
  * 회원 문서를 못 읽은 uid 는 이름을 숨겼는지 알 수 없다. 단톡방에 한 번 나간 이름은 되돌릴 수 없으니
  * 배지 없이 「익명 학생」으로 둔다(매핑 닉네임·계정 메일·옛 기록의 이름으로 채우지 않는다).
+ * 회원 문서가 없는 uid 도 같다. 앱은 30일 보관(탈퇴 유예) 중인 회원의 users/{uid} 를 account_holds 로
+ * 옮긴다(habitschool functions/account-deletion.js). 회원 설정을 모르면 가리는 hidesInSharedRoom 과 같은 규칙이다.
  * keepNameOnReadFailure: 본인에게 답하는 !내습관용. 못 읽은 uid 를 결과에서 빼서, 부른 쪽이
  * 이미 가진 이름(보낸 사람의 대화명)을 그대로 쓰게 한다.
  */
@@ -174,7 +176,8 @@ async function loadLeaderboardLabels(entries = [], { keepNameOnReadFailure = fal
     }
 
     return uids.reduce((labels, uid) => {
-        if (failedUids.has(uid)) {
+        // 문서 없음도 못 읽은 것처럼 다룬다(위 설명, account_holds).
+        if (failedUids.has(uid) || !profiles[uid]) {
             if (!keepNameOnReadFailure) {
                 labels[uid] = ANONYMOUS_LABEL;
             }

@@ -5,7 +5,7 @@
 const admin = require('firebase-admin');
 const crypto = require('node:crypto');
 
-const { hasDiet, hasExercise, hasMind, isActiveLog } = require('./statsHelpers');
+const { hasDiet, hasExercise, hasMind, isActiveLog, isGratitudeQuotableOn } = require('./statsHelpers');
 const { DIET_SLOTS, DIET_SLOT_LABELS } = require('./dietGrades');
 const { buildHabitsSchoolInviteUrl, getHabitsSchoolGalleryUrl } = require('../utils/appLinks');
 
@@ -195,7 +195,10 @@ function trimText(value) {
     return String(value || '').trim();
 }
 
+// 공개 링크(!해빛기록 카드·페이지, !하루영상)에 싣는 감사일기. 앱 갤러리가 싣지 않는 날짜의 글은
+// 빈 값이다(isGratitudeQuotableOn). 그런 날은 감사일기만으로 '마음' 태그나 공유할 기록이 되지 않는다.
 function getMindJournal(log) {
+    if (!isGratitudeQuotableOn(log?.date, log?.gratitudeLocale)) return '';
     return trimText(log?.sleepAndMind?.gratitudeJournal || log?.sleepAndMind?.gratitude);
 }
 
@@ -922,8 +925,11 @@ function buildLeaderboardFromRecords(records) {
         const entry = userScores[uid];
 
         // 회원 단위 공개 설정이 없는 회원은 최신 기록의 이름 숨김을 따른다(leaderboardLabels hidesIdentity).
+        // 공개 설정이 없는 문서는 보지 않는다. Health Connect·체중 자동 저장은 shareSettings 없이 문서를
+        // 쓰므로(habitschool js/app-core.js) 그 문서가 어제 숨긴 이름을 '숨김 아님'으로 되돌리면 안 된다.
         const recordDate = String(record.date || '');
-        if (entry.latestDate === null || recordDate > entry.latestDate) {
+        const hasShareSettings = Boolean(record.shareSettings) && typeof record.shareSettings === 'object';
+        if (hasShareSettings && (entry.latestDate === null || recordDate > entry.latestDate)) {
             entry.latestDate = recordDate;
             entry.latestRecordHidesIdentity = record.shareSettings?.hideIdentity === true;
         }

@@ -341,18 +341,19 @@ test('회원 설정이 없으면 최신 기록이 정하고, 회원 설정은 �
 });
 
 // !내습관 은 본인에게 답한다. 회원 문서를 못 읽어도 보낸 사람의 대화명(방에 이미 보이는 이름)은 그대로 쓴다.
-function loadMyHabitsWithLabels({ getUserProfilesByIds, record }) {
-    const { normalizeShareSettings, resolveEffectiveShareSettings } = require('../modules/appFirebase');
+function loadMyHabitsWithLabels({ getUserProfilesByIds, record, records = [record] }) {
+    const { normalizeShareSettings, resolveEffectiveShareSettings, hidesInSharedRoom } = require('../modules/appFirebase');
     const labels = loadWithMocks(path.join(__dirname, '..', 'modules', 'leaderboardLabels.js'), {
         './appFirebase': { getUserProfilesByIds },
         './userMapping': { getAllMappings: async () => ({ one: { ...UNREAD_MEMBER.mapping, googleUid: 'app-user-1' } }) }
     });
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'myHabits.js'), {
         '../modules/appFirebase': {
-            getUserRecords: async () => [record],
+            getUserRecords: async () => records,
             getUserProfile: async () => { throw new Error('UNAVAILABLE'); },
             normalizeShareSettings,
-            resolveEffectiveShareSettings
+            resolveEffectiveShareSettings,
+            hidesInSharedRoom
         },
         '../modules/userMapping': {
             getMapping: async () => ({ googleUid: 'app-user-1', googleEmail: 'secret.mail@example.com' }),
@@ -380,5 +381,74 @@ test('!내습관: 회원 설정이 없고 최신 기록이 이름을 숨겼으�
     });
     const message = await handleMyHabits({ displayName: '김해빛' }, { sharedRoom: true, todayStr: '2026-12-03' });
     assert.match(message, /^익명 학생님의 습관 현황/);
+    assert.doesNotMatch(message, LEAK_PATTERN);
+});
+
+// Health Connect 걸음·체중 자동 저장은 shareSettings 없이 그날 문서를 쓴다(habitschool js/app-core.js).
+// 회원 설정이 없는 회원은 최신 기록의 이름 숨김을 따르는데, 그 문서가 '최신 기록'이 되어 어제 숨긴
+// 이름을 '숨김 아님'으로 되돌리면 안 된다.
+const NAME_HIDDEN_YESTERDAY = { userId: 'app-user-1', date: '2026-12-02', userName: '', shareSettings: { hideIdentity: true }, awardedPoints: POINTS };
+const STEPS_AUTOSAVE_TODAY = { userId: 'app-user-1', date: '2026-12-03', steps: { count: 2000 } };
+const NO_ACCOUNT_SETTINGS = { customDisplayName: '앱실명' };
+
+test('!순위: 오늘 자동 저장된 걸음 문서가 어제 숨긴 이름을 되살리지 않는다', async (t) => {
+    const { appFirebase, restore } = loadAppFirebaseWithDb(createLeaderboardDb({
+        logs: [STEPS_AUTOSAVE_TODAY, NAME_HIDDEN_YESTERDAY],
+        profiles: { 'app-user-1': NO_ACCOUNT_SETTINGS }
+    }));
+    t.after(restore);
+
+    const leaderboard = await appFirebase.getWeeklyLeaderboard();
+    assert.equal(leaderboard[0].latestRecordHidesIdentity, true);
+
+    const { handleRanking } = loadWithMocks(path.join(__dirname, '..', 'commands', 'ranking.js'), {
+        '../modules/appFirebase': appFirebase,
+        '../modules/leaderboardLabels': loadLabelsWith(appFirebase, { one: { ...UNREAD_MEMBER.mapping, googleUid: 'app-user-1' } })
+    });
+    const message = await handleRanking();
+    assert.match(message, /🥇 익명 학생 /);
+    assert.doesNotMatch(message, LEAK_PATTERN);
+});
+
+test('!내습관: 오늘 자동 저장된 걸음 문서가 어제 숨긴 이름을 되살리지 않는다', async () => {
+    const handleMyHabits = loadMyHabitsWithLabels({
+        getUserProfilesByIds: async () => ({ profiles: { 'app-user-1': NO_ACCOUNT_SETTINGS }, failedUids: new Set() }),
+        records: [NAME_HIDDEN_YESTERDAY, STEPS_AUTOSAVE_TODAY]
+    });
+    const message = await handleMyHabits({ displayName: '김해빛' }, { sharedRoom: true, todayStr: '2026-12-03' });
+    assert.match(message, /^익명 학생님의 습관 현황/);
+    assert.doesNotMatch(message, LEAK_PATTERN);
+});
+
+// 회원 문서가 없다: 앱은 30일 보관(탈퇴 유예) 중인 회원의 users/{uid} 를 account_holds 로 옮긴다
+// (habitschool functions/account-deletion.js). 이름을 숨겼는지 모르니 못 읽은 것과 같게 다룬다.
+test('!순위: 회원 문서가 없는 회원은 배지·매핑 닉네임·옛 기록의 이름 없이 「익명 학생」', async (t) => {
+    const { appFirebase, restore } = loadAppFirebaseWithDb(createLeaderboardDb({
+        logs: [
+            ...UNREAD_MEMBER.logs.map((log) => ({ ...log, shareSettings: {} })),
+            { userId: 'ok-uid', date: '2026-11-23', userName: '', awardedPoints: POINTS }
+        ],
+        profiles: { 'ok-uid': { customDisplayName: '박기록' } }
+    }));
+    t.after(restore);
+
+    const { handleRanking } = loadWithMocks(path.join(__dirname, '..', 'commands', 'ranking.js'), {
+        '../modules/appFirebase': appFirebase,
+        '../modules/leaderboardLabels': loadLabelsWith(appFirebase, { one: UNREAD_MEMBER.mapping })
+    });
+    const message = await handleRanking();
+    assert.match(message, /🥇 익명 학생 /);
+    assert.match(message, /🥈 박기록 /);
+    assert.doesNotMatch(message, LEAK_PATTERN);
+});
+
+test('!내습관: 회원 문서가 없으면 앱 이름이 아니라 보낸 사람의 대화명을 쓴다', async () => {
+    const handleMyHabits = loadMyHabitsWithLabels({
+        getUserProfilesByIds: async () => ({ profiles: {}, failedUids: new Set() }),
+        record: { date: '2026-12-03', diet: { breakfastUrl: 'https://example.com/b.jpg' }, shareSettings: {} }
+    });
+    const message = await handleMyHabits({ displayName: '김해빛' }, { sharedRoom: true, todayStr: '2026-12-03' });
+    assert.match(message, /^김해빛님의 습관 현황/);
+    assert.doesNotMatch(message, /익명 학생/);
     assert.doesNotMatch(message, LEAK_PATTERN);
 });

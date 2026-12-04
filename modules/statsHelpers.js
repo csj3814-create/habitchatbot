@@ -47,6 +47,21 @@ const hasMeditation = r => !!r.sleepAndMind?.meditationDone;
 // 마음 분야는 마음 점수만 본다. 위 내용 집계를 더하면 포인트 없는 날이 마음 기록이 된다.
 const hasMind = r => isAwarded(r, 'mind');
 
+// 앱 갤러리가 감사일기를 싣는 날짜(habitschool functions/gallery-posts.js isGratitudeShareableOn·
+// isEnglishGratitudeShareableOn, 2026-10-15·10-21 대표 결정). 07-11~10-15 에 쓴 글은 '공개되지 않는다'는
+// 상태에서 썼고, 영어 앱(gratitudeLocale 'en')은 공개 안내가 나간 10-21 부터 쓴 글만 싣는다.
+// 앱이 한 번도 공개하지 않은 글이니 단톡방과 공개 링크에도 인용하지 않는다. 날짜를 모르면 싣지 않는다.
+const GRATITUDE_PRIVATE_FROM = '2026-07-11';
+const GRATITUDE_PUBLIC_FROM = '2026-10-16';
+const GRATITUDE_EN_PUBLIC_FROM = '2026-10-21';
+
+function isGratitudeQuotableOn(logDate, gratitudeLocale) {
+    const date = typeof logDate === 'string' ? logDate.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    if (gratitudeLocale === 'en') return date >= GRATITUDE_EN_PUBLIC_FROM;
+    return date < GRATITUDE_PRIVATE_FROM || date >= GRATITUDE_PUBLIC_FROM;
+}
+
 // habitschool js/le8-score.js num: 빈 값은 null, 나머지는 parseFloat.
 function toNumberOrNull(value) {
     if (value === null || value === undefined || value === '') return null;
@@ -308,6 +323,7 @@ module.exports = {
     hasGratitude,
     hasMeditation,
     hasMind,
+    isGratitudeQuotableOn,
     isActiveLog,
     getSleepHours,
     describeSleep,

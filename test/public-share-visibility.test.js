@@ -2,6 +2,7 @@
 //  - 회원 단위 공개 설정 users.settings.shareSettings 가 기록 설정보다 먼저다 (앱 v607,
 //    habitschool functions/gallery-posts.js resolveEffectiveShareSettings)
 //  - 30일 보관 중인 탈퇴 회원 account_holds/{uid} 의 기록은 열지 않는다 (habitschool functions/account-deletion.js)
+//  - 감사일기는 앱 갤러리가 싣는 날짜에 쓴 글만 싣는다 (habitschool functions/gallery-posts.js isGratitudeShareableOn)
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -9,8 +10,11 @@ const path = require('node:path');
 const {
     resolveEffectiveShareSettings,
     normalizeShareSettings,
-    isShareableRecord
+    isShareableRecord,
+    buildHaebitSharePayloadFromRecord,
+    buildHaebitVideoPayloadFromRecords
 } = require('../modules/appFirebase');
+const { isGratitudeQuotableOn } = require('../modules/statsHelpers');
 const {
     startHaebitVideoJob,
     getServableHaebitVideo,
@@ -62,6 +66,46 @@ test('a record shared and then withdrawn from the gallery stays withdrawn', () =
     // 포인트만 남은 페이지도 열지 않는다.
     const record = sharedRecord('2026-12-01', { shareSettings: withdrawn });
     assert.equal(isShareableRecord(record), false);
+});
+
+// 앱 갤러리는 07-11~10-15 에 쓴 감사일기와 영어 앱(gratitudeLocale 'en')의 10-21 전 글을 싣지 않는다.
+// 회원이 공개되지 않는다는 상태에서 쓴 글이다. 공개 링크에도 싣지 않는다.
+test('gratitude from the days the app keeps it unpublished never reaches a public link', () => {
+    assert.equal(isGratitudeQuotableOn('2026-07-10'), true);
+    assert.equal(isGratitudeQuotableOn('2026-07-11'), false);
+    assert.equal(isGratitudeQuotableOn('2026-09-20', 'ko'), false);
+    assert.equal(isGratitudeQuotableOn('2026-10-15'), false);
+    assert.equal(isGratitudeQuotableOn('2026-10-16'), true);
+    assert.equal(isGratitudeQuotableOn('2026-10-18', 'en'), false);
+    assert.equal(isGratitudeQuotableOn('2026-06-01', 'en'), false);
+    assert.equal(isGratitudeQuotableOn('2026-10-21', 'en'), true);
+    // 날짜를 모르면 싣지 않는다.
+    assert.equal(isGratitudeQuotableOn(undefined), false);
+    assert.equal(isGratitudeQuotableOn('2026.12.02'), false);
+
+    const profile = { displayName: '김해빛' };
+    for (const record of [sharedRecord('2026-09-20'), sharedRecord('2026-10-18', { gratitudeLocale: 'en' })]) {
+        const page = buildHaebitSharePayloadFromRecord(UID, record, profile);
+        assert.equal(page.gratitudeText, '', record.date);
+        assert.doesNotMatch(JSON.stringify(page), /감사합니다/, record.date);
+    }
+    assert.equal(
+        buildHaebitSharePayloadFromRecord(UID, sharedRecord('2026-10-18'), profile).gratitudeText,
+        '2026-10-18 감사합니다'
+    );
+
+    // 감사일기만 있는 날은 그 글을 싣지 못하면 공유할 것이 없다.
+    const gratitudeOnly = (date) => ({ userId: UID, date, sleepAndMind: { gratitude: `${date} 감사합니다` }, shareSettings: { hidePoints: true } });
+    assert.equal(isShareableRecord(gratitudeOnly('2026-09-20')), false);
+    assert.equal(isShareableRecord(gratitudeOnly('2026-12-02')), true);
+
+    const video = buildHaebitVideoPayloadFromRecords(UID, [
+        sharedRecord('2026-09-20'),
+        sharedRecord('2026-10-18', { gratitudeLocale: 'en' }),
+        sharedRecord('2026-12-02')
+    ], profile);
+    assert.deepEqual(video.gratitudeEntries, [{ date: '2026.12.02', text: '2026-12-02 감사합니다' }]);
+    assert.doesNotMatch(JSON.stringify(video), /2026-09-20 감사|2026-10-18 감사/);
 });
 
 function loadAppFirebaseWithFakes({ records = [], profile = null, held = false, holdFails = false, tokens = {} }) {

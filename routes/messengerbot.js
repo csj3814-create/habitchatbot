@@ -250,7 +250,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
             }
 
             if (command === '마음') {
-                return res.json({ reply: await handleMind(user, getChatSession) });
+                return res.json({ reply: await handleMind(user, getChatSession, { sharedRoom: true }) });
             }
 
             // No habit-keyword logging on this path. The privacy policy for the
