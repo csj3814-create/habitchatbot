@@ -7,17 +7,19 @@
 // Health Connect 로 들어온 수면처럼 사진·목록 없이 인정되는 기록이 거기에 남는다
 // (habitschool functions/points-utils.js). 마음 공유를 끈 날의 감사일기는 v632(2026-12-02)부터
 // 맨 위 칸 gratitudeWritten 에도 남는다(hasGratitude).
-// 앱은 v627(2026-11-30)부터 '기록한 날 = 포인트 받은 날'이다. 그래서 맵이 있으면 그 분야 값만
-// 따른다 — 사진이 있어도 포인트가 없으면(그저께 이전 날짜에 올린 사진 등) 기록이 아니다.
-// 사진·목록으로 보는 판정은 맵이 없는 옛 기록에만 쓴다.
+// 앱은 v627(2026-11-30)부터 '기록한 날 = 포인트 받은 날'이고, 맵이 없으면 기록한 날이 아니다
+// (habitschool functions/activity-days.js isActiveLog). 맵이 없는 문서는 옛 기록이 아니라 대개
+// 최근에 지난 날짜로 올린 기록이다. 앱은 30일 전까지 날짜를 골라 저장하게 하지만 클라이언트는
+// awardedPoints 를 빼고 쓰고(js/app-core.js getClientWritableDailyLogData, firestore.rules 도 막는다),
+// awardPoints 트리거는 그저께 이전 날짜면 맵을 쓰기 전에 돌아간다(functions/runtime.js).
+// 그래서 사진·목록이 있어도 맵이 없으면 포인트 0P 인 날이고, 식단·운동·마음·기록한 날로 세지 않는다.
 function getAwardMap(record) {
-    return record?.awardedPoints || record?.awarded || null;
+    return record?.awardedPoints || record?.awarded || {};
 }
 
 // habitschool functions/activity-days.js isActiveAward 와 같은 식을 분야 하나에 쓴다.
 function isAwarded(record, category) {
     const awarded = getAwardMap(record);
-    if (!awarded) return false;
     return awarded[category] === true || Number(awarded[`${category}Points`] || 0) > 0;
 }
 
@@ -30,13 +32,9 @@ function hasSyncedSleep(record) {
     return sync.wakeDate === record.date && hours > 0 && Number(mind.sleepHours) === hours;
 }
 
-const hasDiet = r => (getAwardMap(r)
-    ? isAwarded(r, 'diet')
-    : !!(r.diet && (r.diet.breakfastUrl || r.diet.lunchUrl || r.diet.dinnerUrl || r.diet.snackUrl
-        || r.diet.meal5Url || r.diet.meal6Url)));
-const hasExercise = r => (getAwardMap(r)
-    ? isAwarded(r, 'exercise')
-    : !!(r.exercise && ((r.exercise.cardioList?.length > 0) || (r.exercise.strengthList?.length > 0))));
+// 식단·운동·마음은 그 분야 포인트만 본다. 사진·목록만 있고 맵이 없는 날은 앱이 0P 를 준 날이다.
+const hasDiet = r => isAwarded(r, 'diet');
+const hasExercise = r => isAwarded(r, 'exercise');
 // 수면·감사·명상은 무엇을 남겼는지 세는 내용 집계라 포인트와 상관없이 본다.
 const hasSleep = r => !!r.sleepAndMind?.sleepImageUrl || hasSyncedSleep(r);
 // 마음 공유를 끈 날은 sleepAndMind.gratitude 가 빈 글이고(앱 2026-07-09부터) 원문은 회원만 읽는
@@ -46,10 +44,8 @@ const hasSleep = r => !!r.sleepAndMind?.sleepImageUrl || hasSyncedSleep(r);
 const hasGratitude = r => !!String(r.sleepAndMind?.gratitude || r.sleepAndMind?.gratitudeJournal || '').trim()
     || r.gratitudeWritten === true;
 const hasMeditation = r => !!r.sleepAndMind?.meditationDone;
-// 마음 분야는 맵이 있으면 마음 점수만 본다. 위 내용 집계를 더하면 포인트 없는 날이 마음 기록이 된다.
-const hasMind = r => (getAwardMap(r)
-    ? isAwarded(r, 'mind')
-    : hasSleep(r) || hasMeditation(r) || hasGratitude(r));
+// 마음 분야는 마음 점수만 본다. 위 내용 집계를 더하면 포인트 없는 날이 마음 기록이 된다.
+const hasMind = r => isAwarded(r, 'mind');
 
 // habitschool js/le8-score.js num: 빈 값은 null, 나머지는 parseFloat.
 function toNumberOrNull(value) {
@@ -182,12 +178,10 @@ function describeExercise(record, { hideDetails = false } = {}) {
  * (habitschool functions/activity-days.js isActiveLog 와 같은 식).
  * 문서가 있는 것만으로는 세지 않는다. Health Connect 회원은 앱을 열기만 해도 걸음·워치 값이
  * 오늘 문서로 저장되고(v507), 체중만 적은 날도 문서가 생긴다.
- * 앱은 맵이 없는 문서를 세지 않지만, 봇은 맵이 생기기 전 옛 기록을 사진·목록으로 본다.
+ * 맵이 없는 문서도 세지 않는다. 사진이 있어도 그저께 이전 날짜로 올려 0P 를 받은 기록이다(getAwardMap 위 설명).
  * 포인트는 트리거가 몇 초 뒤에 붙이므로 방금 저장한 기록이 잠깐 빠질 수 있다. 앱도 같다.
  */
 function isActiveLog(log) {
-    if (!log) return false;
-    if (!getAwardMap(log)) return hasDiet(log) || hasExercise(log) || hasMind(log);
     return isAwarded(log, 'diet') || isAwarded(log, 'exercise') || isAwarded(log, 'mind');
 }
 

@@ -435,10 +435,13 @@ test('messengerbot keeps weight and glucose out of the group room', async () => 
                 }
             },
             '../modules/appFirebase': {
+                // 앱이 운동 포인트를 준 날이다. 맵이 없으면 기록한 날이 아니라(activity-days.js)
+                // 코치에게 넘길 운동 줄이 없어 아래 검사가 아무것도 확인하지 못한다.
                 getUserRecords: async () => [{
                     date: '2026-12-03',
                     exercise: { cardioList: [{ imageUrl: 'https://example.com/run.jpg' }] },
-                    metrics: { weight: 71.4, glucose: 132 }
+                    metrics: { weight: 71.4, glucose: 132 },
+                    awardedPoints: { exercisePoints: 10 }
                 }]
             },
             '../modules/userMapping': {

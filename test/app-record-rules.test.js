@@ -19,6 +19,7 @@ const {
     describeExercise,
     hasPrivateExerciseDetails,
     getKstDateStr,
+    shiftDateStr,
     resolveStreak
 } = require('../modules/statsHelpers');
 
@@ -82,42 +83,41 @@ test('a day the app awarded counts even without photos or lists', () => {
     assert.equal(hasGratitude({ date: '2026-12-03', sleepAndMind: { gratitudeJournal: '고마워요' } }), true);
 });
 
-test('records without awardedPoints are still judged by their photos and lists', () => {
-    const legacy = {
-        date: '2026-03-01',
-        diet: { lunchUrl: 'https://example.com/l.jpg' },
-        exercise: { strengthList: [{ videoUrl: 'https://example.com/s.mp4' }] },
-        sleepAndMind: { sleepImageUrl: 'https://example.com/z.jpg' }
+// 지난 날짜로 올린 기록. 앱은 30일 전까지 날짜를 골라 저장하게 하지만 그저께 이전 날짜는 0P 다.
+// 클라이언트는 awardedPoints 를 빼고 쓰고(habitschool js/app-core.js getClientWritableDailyLogData),
+// awardPoints 트리거는 맵을 쓰기 전에 돌아간다(functions/runtime.js). 사진·목록은 있고 맵은 없다.
+function backfilledLog(date, extra = {}) {
+    return {
+        date,
+        diet: { breakfastUrl: 'https://example.com/b.jpg', lunchUrl: 'https://example.com/l.jpg' },
+        exercise: {
+            cardioList: [{ imageUrl: 'https://example.com/c.jpg' }],
+            strengthList: [{ videoUrl: 'https://example.com/s.mp4' }]
+        },
+        sleepAndMind: { sleepImageUrl: 'https://example.com/z.jpg', gratitude: '고마워요' },
+        gratitudeWritten: true,
+        ...extra
     };
-    assert.equal(hasDiet(legacy), true);
-    assert.equal(hasExercise(legacy), true);
-    assert.equal(hasSleep(legacy), true);
-    assert.equal(hasMind(legacy), true);
+}
+
+test('a record saved for a past date has photos but no award map, and is not a recorded day', () => {
+    const backfilled = backfilledLog('2026-11-28');
+    // 앱(functions/activity-days.js isActiveLog)은 맵이 없으면 기록한 날로 보지 않는다. 봇도 같다.
+    assert.equal(hasDiet(backfilled), false);
+    assert.equal(hasExercise(backfilled), false);
+    assert.equal(hasMind(backfilled), false);
+    assert.equal(isActiveLog(backfilled), false);
+    // 수면·감사 칸은 무엇을 남겼는지 세는 집계라 그대로 본다(앱도 내용으로 센다).
+    assert.equal(hasSleep(backfilled), true);
+    assert.equal(hasGratitude(backfilled), true);
 
     assert.equal(hasDiet({ date: '2026-03-01' }), false);
-    assert.equal(hasExercise({ date: '2026-03-01', awardedPoints: { exercisePoints: 0 } }), false);
-
-    // 맵이 생기기 전 기록은 사진·목록이 있으면 기록한 날이다.
-    assert.equal(isActiveLog(legacy), true);
     assert.equal(isActiveLog({ date: '2026-03-01', ...WEIGHT_ONLY_LOG }), false);
+    assert.equal(isActiveLog(null), false);
 });
 
 test('when the award map is there, only its points make a recorded day (v627)', () => {
-    // 사진은 올렸지만 포인트가 0이다(그저께 이전 날짜에 올린 사진 등). 앱은 기록한 날로 보지 않는다.
-    const photoWithoutPoints = {
-        date: '2026-11-28',
-        diet: { lunchUrl: 'https://example.com/l.jpg' },
-        exercise: { cardioList: [{ imageUrl: 'https://example.com/c.jpg' }] },
-        sleepAndMind: { sleepImageUrl: 'https://example.com/z.jpg', gratitude: '고마워요' },
-        awardedPoints: { dietPoints: 0, exercisePoints: 0, mindPoints: 0 }
-    };
-    assert.equal(hasDiet(photoWithoutPoints), false);
-    assert.equal(hasExercise(photoWithoutPoints), false);
-    assert.equal(hasMind(photoWithoutPoints), false);
-    assert.equal(isActiveLog(photoWithoutPoints), false);
-    // 수면·감사 칸은 무엇을 남겼는지 세는 집계라 그대로 본다.
-    assert.equal(hasSleep(photoWithoutPoints), true);
-    assert.equal(hasGratitude(photoWithoutPoints), true);
+    assert.equal(hasExercise({ date: '2026-03-01', awardedPoints: { exercisePoints: 0 } }), false);
 
     // 앱을 열기만 해서 저장된 걸음 문서와 체중만 적은 문서는 기록한 날이 아니다.
     assert.equal(isActiveLog({ date: '2026-12-03', ...STEPS_ONLY_LOG }), false);
@@ -580,6 +580,49 @@ test('!오늘 says nobody has recorded yet when every document earned 0 points',
     ]).handleToday('김해빛', { now: THURSDAY });
     assert.match(message, /아직 오늘 기록이 없어요/);
     assert.doesNotMatch(message, /참여자/);
+});
+
+test('a member who back-fills past days with photos does not outrank a member who earned points', async (t) => {
+    process.env.APP_FIREBASE_KEY = '{}';
+    const today = getKstDateStr();
+    // 'backfill' 은 그저께~6일 전 닷새를 한꺼번에 올렸다(사진·목록은 있고 맵은 없다).
+    // 'real' 은 어제·오늘 기록해 포인트를 받았다.
+    const logs = [
+        ...[2, 3, 4, 5, 6].map((daysAgo) => backfilledLog(shiftDateStr(today, -daysAgo), { userId: 'backfill' })),
+        { userId: 'real', date: shiftDateStr(today, -1), awardedPoints: { dietPoints: 10, exercisePoints: 10, mindPoints: 10 } },
+        { userId: 'real', date: today, awardedPoints: { dietPoints: 10 } }
+    ];
+    const { appFirebase, restore } = loadAppFirebaseWithDb(createDb({ logs, heldUids: [] }));
+    t.after(restore);
+
+    // !현황: 몰아서 올린 문서는 참여자·총 기록·분야 건수에 들지 않는다.
+    const stats = await appFirebase.getWeeklyStats();
+    assert.equal(stats.uniqueUsers, 1);
+    assert.equal(stats.totalRecords, 2);
+    assert.deepEqual([stats.dietCount, stats.exerciseCount, stats.mindCount], [2, 1, 1]);
+
+    // 주간 순위·월간 베스트가 쓰는 점수: 식단 2 + 운동 1×1.5 + 마음 1 = 4.5. 몰아서 올린 쪽은 0점이다.
+    const weekly = await appFirebase.getWeeklyLeaderboard();
+    const scoreOf = (entries, uid) => entries.find((entry) => entry.uid === uid);
+    assert.deepEqual(
+        { score: scoreOf(weekly, 'backfill').score, activeDays: scoreOf(weekly, 'backfill').activeDays },
+        { score: 0, activeDays: 0 }
+    );
+    assert.equal(scoreOf(weekly, 'real').score, 4.5);
+    const ranged = await appFirebase.getLeaderboardByDateRange(shiftDateStr(today, -6), today);
+    assert.equal(scoreOf(ranged, 'backfill').score, 0);
+
+    // !순위: 0점 회원은 순위에도 인원에도 없다.
+    const { handleRanking } = loadWithMocks(path.join(__dirname, '..', 'commands', 'ranking.js'), {
+        '../modules/appFirebase': { getWeeklyLeaderboard: appFirebase.getWeeklyLeaderboard },
+        '../modules/leaderboardLabels': {
+            loadLeaderboardLabels: async (entries) => Object.fromEntries(entries.map((entry) => [entry.uid, entry.uid]))
+        }
+    });
+    const ranking = await handleRanking();
+    assert.match(ranking, /🥇 real /);
+    assert.match(ranking, /1명 참여 \| 평균 4\.5점/);
+    assert.doesNotMatch(ranking, /backfill/);
 });
 
 test('if the hold list cannot be read the room still gets its numbers', async (t) => {
