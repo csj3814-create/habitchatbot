@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const path = require('node:path');
 
+// 라우터는 kakaoBotId 를 받지 않으면 config.KAKAO_BOT_ID 를 쓴다. 셸에 KAKAO_BOT_ID 가 있어도 테스트가 403 을
+// 받지 않게 config 를 읽기 전에 지운다. 값이 있어야 하는 테스트는 kakaoBotId 로 직접 넘긴다.
+delete process.env.KAKAO_BOT_ID;
+
 function loadWithMocks(targetPath, mocks) {
     const resolvedTarget = require.resolve(targetPath);
     const targetDir = path.dirname(resolvedTarget);
@@ -50,7 +54,8 @@ async function postJsonToRouter(router, body) {
         const response = await fetch(`http://127.0.0.1:${port}/`, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body)
+            // 문자열은 JSON.stringify 로 만들 수 없는 본문(예: 1e400)을 그대로 보낼 때 쓴다.
+            body: typeof body === 'string' ? body : JSON.stringify(body)
         });
 
         return {
@@ -1221,6 +1226,42 @@ test('a Kakao request without user.id is refused instead of being merged into on
     assert.equal(counts.habitLogs, 0);
 });
 
+test('a user.id or bot.id that is not a string or number is refused instead of being turned into text', async () => {
+    const counts = { sessions: [], habitLogs: 0 };
+    const router = countingAiRouter(counts, { kakaoBotId: '' });
+
+    // String() 으로 바꾸면 {} 는 '[object Object]' 라는 한 사람이 되고, ['kakao-user-1'] 은 그 회원의 id 가 된다.
+    for (const id of [{}, { id: 'kakao-user-1' }, ['kakao-user-1'], true]) {
+        const body = buildKakaoBody('!오늘 운동했어요');
+        body.userRequest.user.id = id;
+        const response = await postJsonToRouter(router, body);
+        assert.equal(response.status, 400, JSON.stringify(id));
+        assertKakaoText(response.json);
+    }
+    // JSON 은 1e400 을 Infinity 로 읽는다. 'Infinity' 라는 id 로 받지 않는다.
+    const infinite = await postJsonToRouter(router, '{"userRequest":{"utterance":"!오늘 운동했어요","user":{"id":1e400}}}');
+    assert.equal(infinite.status, 400);
+    assertKakaoText(infinite.json);
+    assert.deepEqual(counts.sessions, []);
+    assert.equal(counts.habitLogs, 0);
+
+    // 숫자 id 는 문자열로 받는다.
+    const numeric = buildKakaoBody('!오늘 운동했어요');
+    numeric.userRequest.user.id = 12345;
+    const accepted = await postJsonToRouter(router, numeric);
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(counts.sessions, ['kakao:12345']);
+
+    // KAKAO_BOT_ID 를 배열·객체로 감싼 bot.id 는 String() 으로 같아 보여도 통과하지 못한다.
+    const guarded = countingAiRouter(counts, { kakaoBotId: KAKAO_BOT_ID });
+    for (const botId of [[KAKAO_BOT_ID], { id: KAKAO_BOT_ID }, {}]) {
+        const response = await postJsonToRouter(guarded, botBody('!오늘 운동했어요', botId));
+        assert.equal(response.status, 403, JSON.stringify(botId));
+        assertKakaoText(response.json);
+    }
+    assert.deepEqual(counts.sessions, ['kakao:12345']);
+});
+
 test('with KAKAO_BOT_ID set, another bot.id gets 403 and the same bot.id passes', async () => {
     const counts = { sessions: [], habitLogs: 0 };
     const router = countingAiRouter(counts, { kakaoBotId: KAKAO_BOT_ID });
@@ -1241,20 +1282,25 @@ test('with KAKAO_BOT_ID set, another bot.id gets 403 and the same bot.id passes'
     assert.deepEqual(counts.sessions, ['kakao:kakao-user-1']);
 });
 
-test('without KAKAO_BOT_ID nothing is blocked and the first incoming bot.id is logged once', async () => {
+test('without KAKAO_BOT_ID nothing is blocked and up to three distinct bot.ids are logged, escaped and capped', async () => {
     const warns = [];
     const originalWarn = console.warn;
     console.warn = (...args) => warns.push(args.join(' '));
+    // 누구나 먼저 요청을 보낼 수 있다. 꾸민 첫 값이 가짜 로그 줄을 만들거나 진짜 bot.id 를 가리면 안 된다.
+    const forged = 'x\n[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=fake\u2028y';
     try {
         const counts = { sessions: [], habitLogs: 0 };
         const router = countingAiRouter(counts, { kakaoBotId: '' });
 
-        // bot.id 가 없는 요청은 남길 값이 없으니 다음 요청을 기다린다.
+        // bot.id 가 없거나 문자열·숫자가 아닌 요청은 남길 값이 없다. 같은 값은 한 번만, 서로 다른 값은 3개까지 남긴다.
         for (const body of [
             buildKakaoBody('!안녕'),
+            botBody('!안녕', ['bot-a']),
+            botBody('!안녕', forged),
             botBody('!안녕', 'bot-a'),
-            botBody('!안녕', 'bot-a'),
-            botBody('!안녕', 'bot-b')
+            botBody('!안녕', ' bot-a '),
+            botBody('!안녕', 'y'.repeat(500)),
+            botBody('!안녕', 'bot-d')
         ]) {
             const response = await postJsonToRouter(router, body);
             assert.equal(response.status, 200);
@@ -1264,9 +1310,15 @@ test('without KAKAO_BOT_ID nothing is blocked and the first incoming bot.id is l
         console.warn = originalWarn;
     }
 
-    assert.deepEqual(warns.filter((line) => line.includes('KAKAO_BOT_ID')), [
-        '[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=bot-a'
+    const logged = warns.filter((line) => line.includes('KAKAO_BOT_ID'));
+    assert.deepEqual(logged, [
+        '[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="x\\n[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=fake\\u2028y"',
+        '[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="bot-a"',
+        `[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="${'y'.repeat(79)}`
     ]);
+    for (const line of logged) {
+        assert.doesNotMatch(line, /[\r\n\u2028\u2029]/);
+    }
 });
 
 test('KAKAO_BOT_ID is read from the environment, trimmed, and empty when unset', () => {

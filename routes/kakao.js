@@ -92,15 +92,28 @@ const MEDIA_WITHOUT_CALLBACK_REPLY = '사진 분석은 지금 바로 할 수 없
 
 // 허용 목록을 실제 카카오 콜백 주소와 맞춰 보려고 받아들인 콜백 호스트를 프로세스당 한 번 남긴다.
 let callbackHostLogged = false;
-// KAKAO_BOT_ID 가 없을 때, 운영자가 Render 에 넣을 수 있게 처음 받은 bot.id 를 프로세스당 한 번 남긴다(비밀이 아니다).
-let incomingBotIdLogged = false;
+// KAKAO_BOT_ID 가 없을 때, 운영자가 Render 에 넣을 수 있게 받은 bot.id 를 남긴다(비밀이 아니다).
+// 처음 온 요청이 꾸민 것이어도 진짜 값이 보이도록, 서로 다른 값을 프로세스당 몇 개까지 남긴다.
+const MAX_LOGGED_BOT_IDS = 3;
+const loggedBotIds = new Set();
 
 function kakaoText(text) {
     return { version: '2.0', template: { outputs: [{ simpleText: { text } }] } };
 }
 
+// 카카오 id 는 문자열(또는 숫자)이다. 객체·배열은 String() 으로 '[object Object]' 나 원소 값이 되므로 받지 않는다.
 function readId(value) {
-    return String(value ?? '').trim();
+    if (typeof value === 'string') return value.trim();
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+    return '';
+}
+
+// 본문 값을 로그에 그대로 쓰면 줄바꿈으로 가짜 로그 줄을 만들 수 있다. 따옴표로 감싸 제어 문자와
+// ASCII 밖 문자를 이스케이프하고 길이를 자른다.
+function describeLoggedId(id) {
+    return JSON.stringify(id)
+        .replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+        .slice(0, 80);
 }
 
 /**
@@ -155,12 +168,15 @@ function createKakaoRouter({
                 console.warn('[Kakao] Refused a request from an unexpected bot.id');
                 return res.status(403).json(kakaoText('요청을 처리할 수 없어요.'));
             }
-        } else if (botId && !incomingBotIdLogged) {
-            incomingBotIdLogged = true;
-            console.warn(`[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=${botId}`);
+        } else if (botId && loggedBotIds.size < MAX_LOGGED_BOT_IDS) {
+            const shown = describeLoggedId(botId);
+            if (!loggedBotIds.has(shown)) {
+                loggedBotIds.add(shown);
+                console.warn(`[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=${shown}`);
+            }
         }
 
-        // user.id 가 없으면 회원을 구분할 수 없다. 예전처럼 모두 'kakao_user' 한 사람으로 합치지 않는다.
+        // user.id 가 없거나 문자열·숫자가 아니면 회원을 구분할 수 없다. 예전처럼 모두 'kakao_user' 한 사람으로 합치지 않는다.
         const userId = readId(req.body?.userRequest?.user?.id);
         if (!userId) {
             return res.status(400).json(kakaoText('사용자 정보를 확인하지 못했어요.'));
