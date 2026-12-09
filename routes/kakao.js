@@ -4,6 +4,7 @@
 
 const { Router } = require('express');
 const axios = require('axios');
+const config = require('../config');
 const { buildStudentAddressPrompt } = require('../utils/addressing');
 
 const {
@@ -91,6 +92,16 @@ const MEDIA_WITHOUT_CALLBACK_REPLY = '사진 분석은 지금 바로 할 수 없
 
 // 허용 목록을 실제 카카오 콜백 주소와 맞춰 보려고 받아들인 콜백 호스트를 프로세스당 한 번 남긴다.
 let callbackHostLogged = false;
+// KAKAO_BOT_ID 가 없을 때, 운영자가 Render 에 넣을 수 있게 처음 받은 bot.id 를 프로세스당 한 번 남긴다(비밀이 아니다).
+let incomingBotIdLogged = false;
+
+function kakaoText(text) {
+    return { version: '2.0', template: { outputs: [{ simpleText: { text } }] } };
+}
+
+function readId(value) {
+    return String(value ?? '').trim();
+}
 
 /**
  * 콜백 답을 POST 해도 되는 주소인지. /api/chat 본문은 인증이 없어 아무 주소나 넣을 수 있다(내부 주소로 서버가
@@ -123,25 +134,49 @@ function describeUrlHost(value) {
 // 허용한 카카오 주소라도 다른 곳으로 넘겨 보내지 않는다.
 const CALLBACK_POST_OPTIONS = { timeout: 5000, maxRedirects: 0 };
 
-function createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedImageUrl, geminiTimeouts = {} }) {
+function createKakaoRouter({
+    db,
+    getChatSession,
+    checkAndLogHabits,
+    isAllowedImageUrl,
+    geminiTimeouts = {},
+    kakaoBotId = config.KAKAO_BOT_ID
+}) {
     const router = Router();
     // geminiTimeouts 는 테스트가 끝나지 않는 Gemini 를 짧게 기다리려고 넘긴다. 운영에서는 위 기본값.
     const syncTimeoutMs = geminiTimeouts.sync ?? SYNC_GEMINI_TIMEOUT_MS;
     const callbackTimeoutMs = geminiTimeouts.callback ?? CALLBACK_GEMINI_TIMEOUT_MS;
 
     router.post('/', async (req, res) => {
+        // /api/chat 은 인증이 없다. 우리 봇(bot.id)에서 온 요청만 받는다. 응답에는 무엇이 틀렸는지 적지 않는다.
+        const botId = readId(req.body?.bot?.id);
+        if (kakaoBotId) {
+            if (botId !== kakaoBotId) {
+                console.warn('[Kakao] Refused a request from an unexpected bot.id');
+                return res.status(403).json(kakaoText('요청을 처리할 수 없어요.'));
+            }
+        } else if (botId && !incomingBotIdLogged) {
+            incomingBotIdLogged = true;
+            console.warn(`[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=${botId}`);
+        }
+
+        // user.id 가 없으면 회원을 구분할 수 없다. 예전처럼 모두 'kakao_user' 한 사람으로 합치지 않는다.
+        const userId = readId(req.body?.userRequest?.user?.id);
+        if (!userId) {
+            return res.status(400).json(kakaoText('사용자 정보를 확인하지 못했어요.'));
+        }
+
         const userMessage = req.body.userRequest?.utterance || '';
         const callbackUrl = req.body.userRequest?.callbackUrl;
-        const userId = req.body.userRequest?.user?.id || 'kakao_user';
         const userName = req.body.userRequest?.user?.properties?.nickname
             || req.body.action?.params?.sys_plugin_nickname
             || '사용자';
 
+        // 카카오 회원은 user.id 로만 찾는다. 대화명으로 옛 매핑을 찾지 않는다(userMapping 의 buildLegacyKeys).
         const user = createChatIdentity({
             platform: 'kakao',
             userId,
-            displayName: userName,
-            legacySender: userName
+            displayName: userName
         });
 
         const photo = req.body.contexts?.find((context) => context.name === 'photo')?.params?.url?.value

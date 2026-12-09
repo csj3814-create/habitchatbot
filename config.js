@@ -16,6 +16,8 @@ module.exports = {
     RENDER_URL: process.env.RENDER_URL || 'https://habitchatbot.onrender.com',
     KAKAO_CHANNEL_URL: process.env.KAKAO_CHANNEL_URL || 'https://pf.kakao.com/_QDZZX',
     KAKAO_CHANNEL_CHAT_URL: process.env.KAKAO_CHANNEL_CHAT_URL || 'https://pf.kakao.com/_QDZZX/chat',
+    // 카카오 스킬 요청의 bot.id 가 이 값과 다르면 /api/chat 이 403 으로 막는다. 비어 있으면 막지 않는다.
+    KAKAO_BOT_ID: (process.env.KAKAO_BOT_ID || '').trim(),
     RATE_LIMIT_MAX: parseInt(process.env.RATE_LIMIT_MAX, 10) || 30,
     DAILY_YOUTUBE_RECOMMENDATION_ENABLED:
         process.env.DAILY_YOUTUBE_RECOMMENDATION_ENABLED !== 'false',

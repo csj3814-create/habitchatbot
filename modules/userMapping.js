@@ -41,6 +41,12 @@ function buildLegacyKeys(user) {
         return [encodeKey(user)];
     }
 
+    // 카카오는 고정 user.id(kakao: 키)로만 찾는다. 대화명은 요청 본문에 아무 값이나 넣을 수 있어서, 옛 대화명 키
+    // (접두사 없음)로 찾으면 같은 대화명을 쓴 다른 회원의 연결을 가져온다. 연결 해제(removeMapping)도 같은 이유로 옛 키를 건드리지 않는다.
+    if (user?.platform === 'kakao') {
+        return [];
+    }
+
     const candidates = [
         user?.legacySender,
         user?.sender,

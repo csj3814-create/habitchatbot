@@ -675,7 +675,9 @@ function loadKakaoAiRouter({
     callbackPosts = [],
     imageFetches = [],
     isAllowedImageUrl = () => false,
-    imageData = null
+    imageData = null,
+    kakaoBotId,
+    commandMocks = {}
 }) {
     const mocks = {
         'axios': {
@@ -698,6 +700,7 @@ function loadKakaoAiRouter({
         '../utils/videoCatalog': { renderCoachReply: (text) => text }
     };
     if (categoryHabits) mocks['../commands/categoryHabits'] = categoryHabits;
+    Object.assign(mocks, commandMocks);
     const { createKakaoRouter } = loadWithMocks(path.join(__dirname, '..', 'routes', 'kakao.js'), mocks);
 
     return createKakaoRouter({
@@ -705,7 +708,8 @@ function loadKakaoAiRouter({
         getChatSession,
         checkAndLogHabits,
         isAllowedImageUrl,
-        geminiTimeouts
+        geminiTimeouts,
+        kakaoBotId
     });
 }
 
@@ -1164,4 +1168,262 @@ test('a habit log that never finishes does not hold up the callback acknowledgem
     });
     const afterFailure = await postJsonToRouter(failing, body());
     assert.equal(afterFailure.json.template.outputs[0].simpleText.text, 'AI');
+});
+
+// ── D6 카카오 스킬 요청 확인 ──
+// /api/chat 은 인증이 없다. user.id 가 없으면 모두 'kakao_user' 한 사람으로 합쳐졌고, 본문의 대화명으로
+// 옛 매핑(접두사 없는 user_mappings 키)을 찾아 같은 대화명을 쓴 다른 회원의 연결을 가져올 수 있었다.
+const KAKAO_BOT_ID = 'bot-haebit-1';
+
+function botBody(utterance, botId) {
+    const body = buildKakaoBody(utterance);
+    if (botId !== undefined) body.bot = { id: botId, name: '해빛코치' };
+    return body;
+}
+
+function countingAiRouter(counts, options = {}) {
+    return loadKakaoAiRouter({
+        getChatSession: (key) => {
+            counts.sessions.push(key);
+            return { sendMessage: async () => ({ response: { text: () => 'AI' } }) };
+        },
+        checkAndLogHabits: async () => {
+            counts.habitLogs += 1;
+        },
+        ...options
+    });
+}
+
+function assertKakaoText(json) {
+    assert.equal(json.version, '2.0');
+    assert.ok(json.template.outputs[0].simpleText.text);
+}
+
+test('a Kakao request without user.id is refused instead of being merged into one shared kakao_user', async () => {
+    const counts = { sessions: [], habitLogs: 0 };
+    const router = countingAiRouter(counts, { kakaoBotId: '' });
+
+    for (const user of [undefined, {}, { id: '' }, { id: '   ' }, { id: null }]) {
+        const body = buildKakaoBody('!오늘 운동했어요');
+        if (user === undefined) delete body.userRequest.user;
+        else body.userRequest.user = { ...user, properties: { nickname: '김해빛' } };
+
+        const response = await postJsonToRouter(router, body);
+        assert.equal(response.status, 400, JSON.stringify(user));
+        assertKakaoText(response.json);
+    }
+
+    const empty = await postJsonToRouter(router, {});
+    assert.equal(empty.status, 400);
+    assertKakaoText(empty.json);
+
+    assert.deepEqual(counts.sessions, []);
+    assert.equal(counts.habitLogs, 0);
+});
+
+test('with KAKAO_BOT_ID set, another bot.id gets 403 and the same bot.id passes', async () => {
+    const counts = { sessions: [], habitLogs: 0 };
+    const router = countingAiRouter(counts, { kakaoBotId: KAKAO_BOT_ID });
+
+    for (const botId of ['other-bot', '', undefined]) {
+        const response = await postJsonToRouter(router, botBody('!오늘 운동했어요', botId));
+        assert.equal(response.status, 403, String(botId));
+        assertKakaoText(response.json);
+        // 어떤 값을 기다리는지 응답에 드러내지 않는다.
+        assert.doesNotMatch(JSON.stringify(response.json), new RegExp(KAKAO_BOT_ID));
+    }
+    assert.deepEqual(counts.sessions, []);
+    assert.equal(counts.habitLogs, 0);
+
+    const allowed = await postJsonToRouter(router, botBody('!오늘 운동했어요', KAKAO_BOT_ID));
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.json.template.outputs[0].simpleText.text, 'AI');
+    assert.deepEqual(counts.sessions, ['kakao:kakao-user-1']);
+});
+
+test('without KAKAO_BOT_ID nothing is blocked and the first incoming bot.id is logged once', async () => {
+    const warns = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warns.push(args.join(' '));
+    try {
+        const counts = { sessions: [], habitLogs: 0 };
+        const router = countingAiRouter(counts, { kakaoBotId: '' });
+
+        // bot.id 가 없는 요청은 남길 값이 없으니 다음 요청을 기다린다.
+        for (const body of [
+            buildKakaoBody('!안녕'),
+            botBody('!안녕', 'bot-a'),
+            botBody('!안녕', 'bot-a'),
+            botBody('!안녕', 'bot-b')
+        ]) {
+            const response = await postJsonToRouter(router, body);
+            assert.equal(response.status, 200);
+            assert.equal(response.json.template.outputs[0].simpleText.text, 'AI');
+        }
+    } finally {
+        console.warn = originalWarn;
+    }
+
+    assert.deepEqual(warns.filter((line) => line.includes('KAKAO_BOT_ID')), [
+        '[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=bot-a'
+    ]);
+});
+
+test('KAKAO_BOT_ID is read from the environment, trimmed, and empty when unset', () => {
+    const configPath = require.resolve('../config');
+    const originalEnv = process.env.KAKAO_BOT_ID;
+    const originalCache = require.cache[configPath];
+
+    try {
+        process.env.KAKAO_BOT_ID = `  ${KAKAO_BOT_ID}\n`;
+        delete require.cache[configPath];
+        assert.equal(require('../config').KAKAO_BOT_ID, KAKAO_BOT_ID);
+
+        delete process.env.KAKAO_BOT_ID;
+        delete require.cache[configPath];
+        assert.equal(require('../config').KAKAO_BOT_ID, '');
+    } finally {
+        if (originalEnv === undefined) delete process.env.KAKAO_BOT_ID;
+        else process.env.KAKAO_BOT_ID = originalEnv;
+        delete require.cache[configPath];
+        if (originalCache) require.cache[configPath] = originalCache;
+    }
+});
+
+/** user_mappings 와 연결 토큰만 다루는 가짜 Realtime Database. 경로 그대로 저장하고 읽기·쓰기를 모은다. */
+function fakeRtdb(initial = {}) {
+    const data = new Map(Object.entries(initial));
+    const reads = [];
+    const writes = [];
+    const db = {
+        ref(refPath) {
+            return {
+                async once() {
+                    reads.push(refPath);
+                    return { val: () => data.get(refPath) ?? null };
+                },
+                async set(value) {
+                    writes.push(['set', refPath]);
+                    data.set(refPath, value);
+                },
+                async update(value) {
+                    writes.push(['update', refPath]);
+                    data.set(refPath, { ...data.get(refPath), ...value });
+                },
+                async remove() {
+                    writes.push(['remove', refPath]);
+                    data.delete(refPath);
+                }
+            };
+        }
+    };
+    return { db, data, reads, writes };
+}
+
+function loadUserMappingOn(rtdb) {
+    return loadWithMocks(path.join(__dirname, '..', 'modules', 'userMapping.js'), {
+        'firebase-admin': { database: () => rtdb.db }
+    });
+}
+
+const VICTIM_MAPPING = Object.freeze({
+    googleUid: 'victim-uid',
+    googleEmail: 'victim@example.com',
+    displayName: '김해빛',
+    sender: '김해빛'
+});
+
+test('a Kakao member whose nickname matches an old unprefixed mapping does not get that link', async () => {
+    // 접두사 없는 옛 대화명 키 '김해빛' 은 다른 회원(MessengerBot 시절)의 연결이다.
+    const rtdb = fakeRtdb({ 'user_mappings/김해빛': { ...VICTIM_MAPPING } });
+    const userMapping = loadUserMappingOn(rtdb);
+    const chatbotConnect = loadWithMocks(path.join(__dirname, '..', 'modules', 'chatbotConnect.js'), {
+        'firebase-admin': { database: () => rtdb.db },
+        './userMapping': userMapping,
+        './appFirebase': {
+            verifyAppUserIdToken: async () => ({ uid: 'kakao-member-uid', email: 'member@example.com' })
+        }
+    });
+    const command = (name, extra = {}) => loadWithMocks(path.join(__dirname, '..', 'commands', `${name}.js`), {
+        '../modules/userMapping': userMapping,
+        ...extra
+    });
+    const counts = { sessions: [], habitLogs: 0 };
+    const router = countingAiRouter(counts, {
+        kakaoBotId: '',
+        commandMocks: {
+            '../commands/myHabits': command('myHabits', {
+                '../modules/appFirebase': {
+                    getUserRecords: async () => {
+                        throw new Error('read the records of the member behind the old nickname key');
+                    }
+                }
+            }),
+            '../commands/register': command('register'),
+            '../commands/connect': command('connect', { '../modules/chatbotConnect': chatbotConnect })
+        }
+    });
+    const body = (utterance) => {
+        const kakaoBody = buildKakaoBody(utterance);
+        kakaoBody.userRequest.user = { id: 'kakao-member-1', properties: { nickname: '김해빛' } };
+        return kakaoBody;
+    };
+    const textOf = (response) => response.json.template.outputs[0].simpleText.text;
+
+    const habits = await postJsonToRouter(router, body('!내습관'));
+    assert.match(textOf(habits), /김해빛님의 앱 계정 연결을 확인하지 못했어요/);
+
+    const register = await postJsonToRouter(router, body('!등록'));
+    assert.match(textOf(register), /^계정 연결 안내/);
+    assert.doesNotMatch(textOf(register), /victim@example\.com/);
+
+    const unlink = await postJsonToRouter(router, body('!등록 해제'));
+    assert.match(textOf(unlink), /현재 연결된 계정이 없어요/);
+
+    // !연결 은 연결 토큰만 만든다. 앱에서 연결을 마쳐도 이 회원의 kakao: 키에만 쓴다.
+    const connect = await postJsonToRouter(router, body('!연결'));
+    assert.equal(connect.status, 200);
+    const tokenWrites = rtdb.writes.filter(([, refPath]) => refPath.startsWith('chatbot_connect_tokens/'));
+    assert.equal(tokenWrites.length, 1);
+    assert.deepEqual(rtdb.writes.filter(([, refPath]) => refPath.startsWith('user_mappings/')), []);
+
+    const token = tokenWrites[0][1].slice('chatbot_connect_tokens/'.length);
+    const completed = await chatbotConnect.completeChatbotConnect(token, 'app-id-token');
+    assert.equal(completed.ok, true);
+    assert.equal(rtdb.data.get(`chatbot_connect_tokens/${token}`).replacedExistingMapping, false);
+
+    // 옛 대화명 키는 한 번도 읽지 않았고 그대로 남아 있다.
+    assert.deepEqual(
+        [...new Set(rtdb.reads.filter((refPath) => refPath.startsWith('user_mappings/')))],
+        ['user_mappings/kakao:kakao-member-1']
+    );
+    assert.deepEqual(rtdb.writes.filter(([, refPath]) => refPath.startsWith('user_mappings/')), [
+        ['set', 'user_mappings/kakao:kakao-member-1']
+    ]);
+    assert.equal(rtdb.data.get('user_mappings/kakao:kakao-member-1').googleUid, 'kakao-member-uid');
+    assert.deepEqual(rtdb.data.get('user_mappings/김해빛'), VICTIM_MAPPING);
+    assert.deepEqual(counts.sessions, []);
+});
+
+test('only Kakao identities skip old nickname keys; MessengerBot still moves them to its own key', async () => {
+    const rtdb = fakeRtdb({ 'user_mappings/김해빛': { ...VICTIM_MAPPING } });
+    const userMapping = loadUserMappingOn(rtdb);
+    const kakaoUser = { platform: 'kakao', userId: 'kakao-member-1', displayName: '김해빛', legacySender: '김해빛' };
+
+    assert.equal(await userMapping.getMapping(kakaoUser), null);
+    await userMapping.removeMapping(kakaoUser);
+    assert.deepEqual(rtdb.writes, [['remove', 'user_mappings/kakao:kakao-member-1']]);
+    assert.deepEqual(rtdb.data.get('user_mappings/김해빛'), VICTIM_MAPPING);
+
+    // MessengerBot 은 대화명이 유일한 식별자라 옛 키를 지금처럼 messengerbot: 키로 옮긴다.
+    const migrated = await userMapping.getMapping({
+        platform: 'messengerbot',
+        userId: '김해빛',
+        displayName: '김해빛',
+        legacySender: '김해빛'
+    });
+    assert.equal(migrated.googleUid, 'victim-uid');
+    assert.equal(migrated.identityKey, 'messengerbot:김해빛');
+    assert.equal(migrated.migratedFrom, '김해빛');
+    assert.deepEqual(rtdb.writes.at(-1), ['set', 'user_mappings/messengerbot:김해빛']);
 });

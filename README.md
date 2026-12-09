@@ -42,6 +42,7 @@ utils/
 |---|---|---|
 | `GEMINI_API_KEY` | Gemini API 키 | 예 |
 | `MESSENGER_API_KEY` | MessengerBot API 키 | 예 |
+| `KAKAO_BOT_ID` | 카카오 스킬 요청의 `bot.id`. 넣으면 `/api/chat`이 다른 `bot.id` 요청을 403으로 막습니다. 비어 있으면 막지 않고 처음 받은 `bot.id`를 로그에 한 번 남깁니다(`KAKAO_BOT_ID is not set`). 오픈빌더의 봇 ID와 같은지 확인한 뒤 넣으세요. 비밀값은 아닙니다 | 선택(운영은 넣기) |
 | `RETENTION_DAYS` | 연결하지 않은 MessengerBot 데이터 보관 일수 (기본 30) | 선택 |
 | `RETENTION_PURGE_ENABLED` | 보관 기간 지난 데이터 자동 삭제 (`false`면 끔) | 선택 |
 | `RETENTION_INTERVAL_MS` | 삭제 잡 실행 주기 (기본 24시간) | 선택 |
