@@ -53,7 +53,11 @@ app.set('trust proxy', 1);
 app.use(express.json());
 
 // 키가 맞는 /api/messengerbot(단톡방 폰) 요청은 IP 제한에서 빠지고 보낸 사람별로 센다(utils/apiLimiter.js).
-app.use('/api/', createApiLimiter({ max: config.RATE_LIMIT_MAX }));
+// 그 요청 전체에는 따로 분당 상한이 걸린다.
+app.use('/api/', createApiLimiter({
+    max: config.RATE_LIMIT_MAX,
+    keyedMax: config.MESSENGERBOT_KEYED_RATE_MAX
+}));
 
 function applyConnectCors(req, res) {
     const origin = req.headers.origin;

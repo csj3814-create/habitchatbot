@@ -23,6 +23,7 @@
  *
  * [v5 업데이트] 환영 답장 끝에 앱 주소와 !안내.
  * 서버가 2xx가 아닌 답(401, 429, Render 오류 페이지)을 줘도 예외로 버리지 않고 읽는다.
+ * 올릴 답이 없으면 방에는 아무것도 올리지 않고, HTTP 상태와 본문 앞 100자를 오류 로그(Log.e)로 남긴다.
  */
 
 const SERVER_URL = "https://habitchatbot.onrender.com/api/messengerbot";
@@ -150,7 +151,8 @@ function response(room, msg, sender, isGroupChat, replier, imageDB, packageName)
         // 타임아웃 60초: Render 인스턴스가 유휴 상태에서 깨어날 때 50초 이상 걸릴 수 있다.
         // 15초로는 콜드 스타트마다 실패했다.
         var requestStartedAt = Date.now();
-        var document = org.jsoup.Jsoup.connect(SERVER_URL)
+        // post() 대신 execute()를 쓴다. 상태 코드를 알 수 있고, 본문을 HTML로 고치지 않고 그대로 받는다.
+        var res = org.jsoup.Jsoup.connect(SERVER_URL)
             .header("Content-Type", "application/json")
             .header("x-api-key", API_KEY)
             .requestBody(JSON.stringify(postData))
@@ -158,23 +160,22 @@ function response(room, msg, sender, isGroupChat, replier, imageDB, packageName)
             // 2xx가 아니어도 예외로 버리지 않고 본문을 읽는다. JSON에 reply가 있을 때만 방에 올린다.
             .ignoreHttpErrors(true)
             .timeout(SERVER_TIMEOUT_MS)
-            .post();
+            .method(org.jsoup.Connection.Method.POST)
+            .execute();
 
-        var bodyText = String(document.body().text());
+        var status = res.statusCode();
+        var bodyText = String(res.body());
         // "수신" 로그 시각과 비교하면 지연이 서버인지 폰인지 바로 보인다.
-        Log.i("서버 응답 " + (Date.now() - requestStartedAt) + "ms / 메시지: " + cleanMsg);
+        Log.i("서버 응답 " + (Date.now() - requestStartedAt) + "ms / HTTP " + status + " / 메시지: " + cleanMsg);
 
-        // 서버 응답 (JSON 형식: {"reply": "..."})
+        // 서버 응답 (JSON 형식: {"reply": "...", "followups": [...]})
         var responseJson = parseServerReply(bodyText);
-        if (!responseJson) {
-            // Render 오류 페이지 등. 방에는 아무것도 올리지 않는다.
-            Log.e("서버 응답을 읽지 못함: " + bodyText.substring(0, 100));
+        if (!responseJson || (!responseJson.reply && !(responseJson.followups && responseJson.followups.length))) {
+            // 올릴 답이 없다. 401(키 틀림: 폰의 API_KEY가 Render 값과 같은지 확인), 429(요청 많음),
+            // Render 오류 페이지, 보낸 사람 제한 뒤의 빈 답 등. 방에는 아무것도 올리지 않고 상태와 본문 앞부분만 남긴다.
+            // 키는 남기지 않는다.
+            Log.e("서버 답에 올릴 내용 없음 (HTTP " + status + "): " + normalizeMessageText(bodyText).substring(0, 100));
             return;
-        }
-
-        if (responseJson.error) {
-            // 401(키 틀림)·400 등. 폰의 API_KEY가 Render 값과 같은지 확인한다.
-            Log.e("서버 거절: " + responseJson.error);
         }
 
         if (responseJson.reply) {

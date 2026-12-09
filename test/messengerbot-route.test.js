@@ -760,6 +760,25 @@ test('the sender limiter forgets senders whose minute has passed', () => {
     assert.equal(limiter.size(), 2);
 });
 
+test('the sender limiter keys on at most the first 64 characters of the sender', () => {
+    const { createSenderLimiter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    const limiter = createSenderLimiter({ max: 1, windowMs: 60 * 1000, now: () => 0 });
+    const first64 = '해'.repeat(64);
+
+    // 본문의 sender 는 아주 길게 올 수 있다. 앞 64자가 같으면 한 사람으로 센다.
+    assert.equal(limiter.check(`${first64}${'x'.repeat(100000)}`), 'ok');
+    assert.equal(limiter.check(`${first64}y`), 'notice');
+    assert.equal(limiter.check(first64), 'silent');
+    assert.equal(limiter.size(), 1);
+
+    // 64자 안에서 다르면 다른 사람이다(카톡 대화명은 이보다 짧다).
+    assert.equal(limiter.check(`${'해'.repeat(63)}빛`), 'ok');
+    assert.equal(limiter.size(), 2);
+});
+
 test('messengerbot share command replies with the app share-card link only', async () => {
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),

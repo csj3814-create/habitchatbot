@@ -24,11 +24,12 @@ function useMessengerKey(t, value) {
     });
 }
 
-// index.js 와 같이 /api/ 전체에 IP 제한을 건다. 뒤의 경로는 제한을 통과했는지만 알려 준다.
-async function startApp(t) {
+// index.js 와 같이 /api/ 전체에 제한을 건다. 뒤의 경로는 제한을 통과했는지만 알려 준다.
+// post() 는 상태 코드만, post.json() 은 상태 코드와 본문을 돌려준다.
+async function startApp(t, limits = { max: 30 }) {
     const app = express();
     app.use(express.json());
-    app.use('/api/', createApiLimiter({ max: 30 }));
+    app.use('/api/', createApiLimiter(limits));
     app.post('/api/messengerbot', (req, res) => res.json({ reply: 'OK' }));
     app.post('/api/chat', (req, res) => res.json({ ok: true }));
 
@@ -37,16 +38,27 @@ async function startApp(t) {
     t.after(() => new Promise((resolve) => server.close(resolve)));
 
     const { port } = server.address();
-    return async (pathname, headers = {}) => {
-        const response = await fetch(`http://127.0.0.1:${port}${pathname}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json', ...headers },
-            body: JSON.stringify({ msg: '!오늘', sender: '김해빛' })
-        });
+    const send = (pathname, headers = {}, sender = '김해빛') => fetch(`http://127.0.0.1:${port}${pathname}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({ msg: '!오늘', sender })
+    });
+    const post = async (pathname, headers, sender) => {
+        const response = await send(pathname, headers, sender);
         await response.arrayBuffer();
         return response.status;
     };
+    post.json = async (pathname, headers, sender) => {
+        const response = await send(pathname, headers, sender);
+        return { status: response.status, body: await response.json() };
+    };
+    return post;
 }
+
+const KAKAO_LIMIT_BODY = {
+    version: '2.0',
+    template: { outputs: [{ simpleText: { text: '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.' } }] }
+};
 
 test('the phone with the right key is not held to the per-IP limit; everyone else still is', async (t) => {
     useMessengerKey(t, KEY);
@@ -82,6 +94,69 @@ test('nothing skips the per-IP limit when the server has no MessengerBot key', a
     }
     assert.equal(await post('/api/messengerbot', { 'x-api-key': 'undefined' }), 429);
     assert.equal(await post('/api/messengerbot', { 'x-api-key': '' }), 429);
+});
+
+test('keyed phone requests share one overall cap whatever sender they name', async (t) => {
+    useMessengerKey(t, KEY);
+    const post = await startApp(t, { max: 3, keyedMax: 5 });
+
+    // 보낸 사람은 본문 값이라 키를 아는 사람이 매번 바꿔 보낼 수 있다. 그래도 한 칸에 센다.
+    for (let i = 1; i <= 5; i += 1) {
+        assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }, `회원${i}`), 200, `keyed request ${i}`);
+    }
+    const over = await post.json('/api/messengerbot', { 'x-api-key': KEY }, '회원6');
+    assert.equal(over.status, 429);
+    // IP 제한과 같은 카카오 형식이라 폰은 방에 올리지 않고 로그만 남긴다.
+    assert.deepEqual(over.body, KAKAO_LIMIT_BODY);
+    assert.equal(await post(`/api/messengerbot?apiKey=${KEY}`, {}, '회원7'), 429);
+
+    // 키 없는 요청과 다른 경로는 이 상한을 쓰지 않고 IP 한도(3)를 따로 쓴다.
+    for (let i = 1; i <= 3; i += 1) {
+        assert.equal(await post('/api/messengerbot'), 200, `unkeyed request ${i}`);
+    }
+    const ipOver = await post.json('/api/chat', { 'x-api-key': KEY });
+    assert.equal(ipOver.status, 429);
+    assert.deepEqual(ipOver.body, KAKAO_LIMIT_BODY);
+});
+
+test('the default overall cap leaves room for every member of the ~270-person room in one minute', async (t) => {
+    useMessengerKey(t, KEY);
+    // index.js 처럼 keyedMax 를 config 에서 받는다(기본 300).
+    const post = await startApp(t, { max: 30 });
+
+    // 방 사람 모두가 같은 1분에 명령을 하나씩 보내도 막히지 않는다.
+    for (let i = 1; i <= 270; i += 1) {
+        assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }, `회원${i}`), 200, `member ${i}`);
+    }
+    for (let i = 271; i <= 300; i += 1) {
+        assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }, `회원${i}`), 200, `request ${i}`);
+    }
+    assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }, '회원301'), 429);
+});
+
+test('MESSENGERBOT_KEYED_RATE_MAX is read from the environment and falls back to 300', () => {
+    const configPath = require.resolve('../config');
+    const originalEnv = process.env.MESSENGERBOT_KEYED_RATE_MAX;
+    const originalCache = require.cache[configPath];
+
+    function load(value) {
+        if (value === undefined) delete process.env.MESSENGERBOT_KEYED_RATE_MAX;
+        else process.env.MESSENGERBOT_KEYED_RATE_MAX = value;
+        delete require.cache[configPath];
+        return require('../config').MESSENGERBOT_KEYED_RATE_MAX;
+    }
+
+    try {
+        assert.equal(load(undefined), 300);
+        assert.equal(load('600'), 600);
+        assert.equal(load(''), 300);
+        assert.equal(load('abc'), 300);
+    } finally {
+        if (originalEnv === undefined) delete process.env.MESSENGERBOT_KEYED_RATE_MAX;
+        else process.env.MESSENGERBOT_KEYED_RATE_MAX = originalEnv;
+        delete require.cache[configPath];
+        if (originalCache) require.cache[configPath] = originalCache;
+    }
 });
 
 test('hasValidApiKey accepts only the configured key from the header or the query', (t) => {

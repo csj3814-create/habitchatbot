@@ -9,11 +9,20 @@ const SERVER_REPLY_BODY = JSON.stringify({
     followups: ['FOLLOWUP_REPLY']
 });
 
-// server: 서버가 돌려줄 상태 코드와 Jsoup 이 읽은 본문 글자(document.body().text()).
-function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_BODY }) {
+const PLACEHOLDER_KEY = 'PUT_YOUR_MESSENGER_API_KEY_HERE';
+
+// server: 서버가 돌려줄 상태 코드와 Jsoup 이 받은 본문 그대로(res.body()).
+// apiKey: 폰에서처럼 플레이스홀더 자리에 넣을 키(테스트용 가짜 값).
+function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_BODY }, { apiKey } = {}) {
     const scriptPath = path.join(__dirname, '..', 'messengerbot_script.js');
-    const source = fs.readFileSync(scriptPath, 'utf8');
+    let source = fs.readFileSync(scriptPath, 'utf8');
+    if (apiKey) {
+        assert.ok(source.includes(`"${PLACEHOLDER_KEY}"`), 'the placeholder key should be in the script');
+        source = source.replace(`"${PLACEHOLDER_KEY}"`, JSON.stringify(apiKey));
+    }
     const requests = [];
+    const headers = {};
+    const methods = [];
     const logs = [];
     const timeouts = [];
     const ignoreHttpErrorsCalls = [];
@@ -45,10 +54,14 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
         },
         org: {
             jsoup: {
+                Connection: {
+                    Method: { POST: 'POST', GET: 'GET' }
+                },
                 Jsoup: {
                     connect() {
                         return {
-                            header() {
+                            header(name, value) {
+                                headers[name] = value;
                                 return this;
                             },
                             requestBody(body) {
@@ -66,7 +79,11 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
                                 timeouts.push(value);
                                 return this;
                             },
-                            post() {
+                            method(value) {
+                                methods.push(value);
+                                return this;
+                            },
+                            execute() {
                                 // 진짜 Jsoup 처럼 2xx 가 아니면 ignoreHttpErrors(true) 없이는 예외를 던진다.
                                 const ok = server.status >= 200 && server.status < 300;
                                 if (!ok && ignoreHttpErrorsCalls.at(-1) !== true) {
@@ -74,12 +91,11 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
                                 }
 
                                 return {
+                                    statusCode() {
+                                        return server.status;
+                                    },
                                     body() {
-                                        return {
-                                            text() {
-                                                return server.bodyText;
-                                            }
-                                        };
+                                        return server.bodyText;
                                     }
                                 };
                             }
@@ -95,6 +111,8 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
     return {
         response: context.response,
         requests,
+        headers,
+        methods,
         logs,
         timeouts,
         ignoreHttpErrorsCalls
@@ -139,41 +157,92 @@ test('messengerbot script only sends onboarding replies for open-chat bot welcom
 });
 
 test('messengerbot script reads non-2xx server answers instead of throwing them away', () => {
-    const { response, ignoreHttpErrorsCalls } = loadMessengerbotScript();
+    const { response, ignoreHttpErrorsCalls, methods } = loadMessengerbotScript();
     const { replier } = createReplier();
 
     response('최석재', '!오늘', '테스트 사용자', true, replier);
 
     assert.deepEqual(ignoreHttpErrorsCalls, [true]);
+    // execute() 는 method 를 정하지 않으면 GET 으로 보낸다.
+    assert.deepEqual(methods, ['POST']);
 });
 
-test('messengerbot script posts nothing for error pages, rejections and empty answers', () => {
+test('messengerbot script posts nothing for error pages, rejections and empty answers, and logs them', () => {
+    const phoneKey = 'test-phone-key-0123456789';
+    const longPage = `<!DOCTYPE html>\n<html>\n<head><title>502 Bad Gateway</title></head>\n<body>${'x'.repeat(300)}</body></html>`;
     const cases = [
         // Render 가 앱 대신 내는 HTML 오류 페이지
         { status: 500, bodyText: 'Internal Server Error' },
         { status: 502, bodyText: '' },
+        { status: 502, bodyText: longPage },
         // 키가 틀렸을 때 apiKeyAuth 의 답
         { status: 401, bodyText: JSON.stringify({ error: 'Authentication failed: invalid API key.' }) },
-        // 키 없는 요청이 IP 제한에 걸렸을 때(카카오 형식이라 reply 가 없다)
-        { status: 429, bodyText: JSON.stringify({ version: '2.0', template: { outputs: [] } }) },
+        // IP 제한이나 키가 맞는 요청 전체 상한에 걸렸을 때(카카오 형식이라 reply 가 없다)
+        {
+            status: 429,
+            bodyText: JSON.stringify({
+                version: '2.0',
+                template: { outputs: [{ simpleText: { text: '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.' } }] }
+            })
+        },
         // 보낸 사람별 제한에서 안내를 이미 한 뒤의 빈 답
         { status: 200, bodyText: JSON.stringify({ reply: '' }) },
+        { status: 200, bodyText: JSON.stringify({ reply: '', followups: [] }) },
         { status: 200, bodyText: 'null' }
     ];
 
     for (const server of cases) {
-        const { response, logs } = loadMessengerbotScript(server);
+        const { response, logs, headers } = loadMessengerbotScript(server, { apiKey: phoneKey });
         const { replier, replies } = createReplier();
 
         assert.doesNotThrow(() => response('최석재', '!오늘', '테스트 사용자', true, replier));
 
-        const label = JSON.stringify(server);
+        const label = JSON.stringify(server).slice(0, 120);
+        assert.equal(headers['x-api-key'], phoneKey);
         assert.deepEqual(replies, [], `nothing should reach the room for ${label}`);
         assert.ok(
             !logs.some((log) => log.message.includes('서버 통신 에러')),
             `the answer should be read, not thrown, for ${label}`
         );
+
+        // 조용히 넘기지 않는다. 오류 로그 한 줄에 HTTP 상태와 본문 앞부분(최대 100자)을 남긴다.
+        const errors = logs.filter((log) => log.level === 'error');
+        assert.equal(errors.length, 1, `one error log for ${label}`);
+        const prefix = `서버 답에 올릴 내용 없음 (HTTP ${server.status}): `;
+        assert.ok(errors[0].message.startsWith(prefix), `status should be logged for ${label}: ${errors[0].message}`);
+        const snippet = errors[0].message.slice(prefix.length);
+        assert.ok(snippet.length <= 100, `body snippet should be at most 100 chars, got ${snippet.length}`);
+        assert.ok(
+            snippet === server.bodyText.replace(/\s+/g, ' ').trim().slice(0, 100),
+            `the start of the body should be logged for ${label}: ${snippet}`
+        );
+
+        // 키는 어떤 로그에도 남기지 않는다.
+        assert.ok(!logs.some((log) => log.message.includes(phoneKey)), `the API key must not be logged for ${label}`);
     }
+});
+
+test('messengerbot script does not log an error when it posts the reply', () => {
+    const { response, logs } = loadMessengerbotScript();
+    const { replier, replies } = createReplier();
+
+    response('최석재', '!오늘', '테스트 사용자', true, replier);
+
+    assert.deepEqual(replies, ['SERVER_REPLY', 'FOLLOWUP_REPLY']);
+    assert.deepEqual(logs.filter((log) => log.level === 'error'), []);
+    assert.ok(logs.some((log) => log.level === 'info' && log.message.includes('HTTP 200')));
+});
+
+test('messengerbot script posts the reply text exactly as the server sent it', () => {
+    // 본문을 HTML 문서로 고치지 않고 그대로 JSON으로 읽는다. HTML로 읽으면(document.body().text())
+    // 겹친 공백이 하나로 줄고 &amp; 같은 글자가 바뀐다.
+    const reply = '물 한 잔  &amp;  스트레칭\n!안내';
+    const { response } = loadMessengerbotScript({ status: 200, bodyText: JSON.stringify({ reply }) });
+    const { replier, replies } = createReplier();
+
+    response('최석재', '!오늘', '테스트 사용자', true, replier);
+
+    assert.deepEqual(replies, [reply]);
 });
 
 test('messengerbot script still posts a reply the server sent with a non-2xx status', () => {

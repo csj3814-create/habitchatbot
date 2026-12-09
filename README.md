@@ -51,6 +51,7 @@ utils/
 | `RENDER_URL` | Self-ping URL | 선택 |
 | `RATE_LIMIT_MAX` | IP당 분당 최대 요청 수 (기본 30). 키가 맞는 `/api/messengerbot` 요청(단톡방 폰)은 세지 않습니다 | 선택 |
 | `SENDER_RATE_LIMIT_MAX` | 단톡방 보낸 사람 한 명당 분당 최대 답 수 (기본 10). 넘으면 한 번만 안내하고 그 1분 동안은 답하지 않습니다 | 선택 |
+| `MESSENGERBOT_KEYED_RATE_MAX` | 키가 맞는 `/api/messengerbot` 요청 전체의 분당 최대 수 (기본 300). 보낸 사람과 상관없이 모두 함께 셉니다. 방 인원(약 270명)이 같은 1분에 한 번씩 불러도 넘지 않는 값입니다. 넘으면 429를 주고 폰은 방에 아무것도 올리지 않습니다 | 선택 |
 | `DAILY_YOUTUBE_RECOMMENDATION_ENABLED` | `!오늘` 유튜브 추천 자동 첨부 여부 (`false`면 끔) | 선택 |
 | `DAILY_YOUTUBE_PLAYLIST_ID` | 매일 추천할 YouTube 플레이리스트 ID | 선택 |
 
@@ -74,6 +75,14 @@ const API_KEY = "PUT_YOUR_MESSENGER_API_KEY_HERE";  // ← 폰에서만 바꾸�
 키를 아는 사람은 방에 없어도 `/api/messengerbot`에 직접 POST할 수 있고, `sender`를
 원하는 값으로 지정할 수 있습니다. 닉네임만 알면 `!연결 해제`로 남의 계정 연결을 끊는
 것도 가능합니다(연결 *생성*은 앱이 발급한 코드가 필요하므로 막혀 있습니다).
+
+키가 맞는 `/api/messengerbot` 요청은 IP당 제한(`RATE_LIMIT_MAX`)을 받지 않습니다. 단톡방
+요청이 모두 폰 한 대의 IP로 오기 때문입니다. 보낸 사람별 제한도 키를 가진 사람이 `sender`를
+바꿔 가며 피할 수 있어서, 남는 것은 전체 상한(`MESSENGERBOT_KEYED_RATE_MAX`)뿐입니다.
+그래서 키는 반드시 비밀로 지켜야 합니다.
+
+**이 공개 저장소에 한 번이라도 커밋된 키는 이미 알려진 키입니다.** 파일에서 지워도
+히스토리에 남으므로, 그런 키를 쓰고 있다면 아래 순서대로 새 키로 바꾸세요.
 
 키를 교체할 때는 순서를 지키세요. 2번과 3번 사이에는 봇이 401을 받습니다.
 

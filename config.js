@@ -21,6 +21,8 @@ module.exports = {
     RATE_LIMIT_MAX: parseInt(process.env.RATE_LIMIT_MAX, 10) || 30,
     // 단톡방(/api/messengerbot) 보낸 사람 한 명이 1분에 받을 수 있는 답 수. 넘으면 한 번만 안내하고 조용히 둔다.
     SENDER_RATE_LIMIT_MAX: parseInt(process.env.SENDER_RATE_LIMIT_MAX, 10) || 10,
+    // 키가 맞는 /api/messengerbot 요청 전체의 분당 상한. 방 인원(약 270명)이 1분에 한 번씩 다 불러도 넘지 않게 잡았다.
+    MESSENGERBOT_KEYED_RATE_MAX: parseInt(process.env.MESSENGERBOT_KEYED_RATE_MAX, 10) || 300,
     DAILY_YOUTUBE_RECOMMENDATION_ENABLED:
         process.env.DAILY_YOUTUBE_RECOMMENDATION_ENABLED !== 'false',
     DAILY_YOUTUBE_PLAYLIST_ID:

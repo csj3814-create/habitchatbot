@@ -87,10 +87,14 @@ const LENGTH_DIRECTIVE =
 // 대신 한 사람이 방을 도배하거나 Gemini 를 몰아 쓰지 못하게 보낸 사람(대화명)별로 1분씩 센다.
 const SENDER_LIMIT_WINDOW_MS = 60 * 1000;
 const SENDER_LIMIT_NOTICE = '⏳ 요청이 많아 잠깐 쉬어 갈게요. 1분 뒤에 다시 불러 주세요.';
+// 보낸 사람은 요청 본문 값이라 아주 길게 올 수 있다. 앞 64자만 열쇠로 쓴다(카톡 대화명은 이보다 짧다).
+const SENDER_KEY_MAX_LENGTH = 64;
 
 /**
  * 보낸 사람별 고정 창(기본 1분) 카운터. check() 는 'ok', 'notice'(창에서 처음 넘김), 'silent'(그 뒤) 중 하나.
  * 창이 끝난 사람은 다음 호출 때 지우므로, 들고 있는 수는 최근 1분 동안 말한 사람 수를 넘지 않는다.
+ * 키가 맞는 요청 전체가 분당 config.MESSENGERBOT_KEYED_RATE_MAX 로 막혀(utils/apiLimiter.js) 아무 1분에도
+ * 그 두 배까지만 들어오므로 들고 있는 수도 그 안이고, 열쇠 하나는 64자를 넘지 않는다.
  */
 function createSenderLimiter({
     max = config.SENDER_RATE_LIMIT_MAX,
@@ -107,7 +111,7 @@ function createSenderLimiter({
             windows.delete(key);
         }
 
-        const key = String(sender || '');
+        const key = String(sender || '').slice(0, SENDER_KEY_MAX_LENGTH);
         let entry = windows.get(key);
         // 시계가 뒤로 가면 위 정리가 일찍 멈출 수 있어, 이 사람 창이 끝났는지는 따로 본다.
         if (!entry || at - entry.startedAt >= windowMs) {
