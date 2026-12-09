@@ -186,7 +186,8 @@ test('the medical safety block follows the emergency block and the emergency blo
     assert.match(safetyLines[1], /^- 단, 회원 본인의 증상, 잰 값, 지금 먹는 약[^.]*괜찮다·문제없다·걱정 안 해도 된다고 결론 내지 말고/);
     assert.match(safety, /이 회원에게 병이 있다·없다, 무슨 병이라고 진단하지 마세요/);
     assert.match(safety, /이 회원에게 약을 시작하거나 끊거나 용량을 바꾸라고 권하지 마세요/);
-    assert.match(safety, /처방한 담당 의사/);
+    assert.match(safety, /끊어도 되는지, 줄여도 되는지, 새 약을 먹어도 되는지\)은 처방한 담당 의사/);
+    assert.match(safety, /내가 먹는 약도 그런지는 약사에게 확인해 보시라고/);
     assert.match(safety, /일반적인 상호작용이나 복용 요령[^.]*일반 정보로 설명하고/);
     assert.match(safety, /지금 먹는 약과 영양제·건강식품을 같이 먹어도 되는지는[^.]*먹어도 된다고 결론 내지 말고, 먹기 전에 약사나 담당 의사에게 확인하시라고/);
     const trend = safety.split('\n').find((line) => line.startsWith('- 한두 번 잰 값으로'));
