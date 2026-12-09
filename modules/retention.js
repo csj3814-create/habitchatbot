@@ -177,10 +177,19 @@ async function purgeDeletedAccountLinks(db, { getUsers }) {
     }
 
     for (const [key, mapping] of Object.entries(mappings)) {
-        if (missing.has(readGoogleUid(mapping))) {
-            await db.ref(`user_mappings/${key}`).remove();
-            summary.deletedMappings += 1;
+        const uid = readGoogleUid(mapping);
+        if (!missing.has(uid)) {
+            continue;
         }
+
+        // 조회하는 동안 이 키가 새 계정으로 다시 연결됐을 수 있다. 지우기 직전에 다시 읽어 같은 uid 일 때만 지운다.
+        const currentSnapshot = await db.ref(`user_mappings/${key}`).once('value');
+        if (readGoogleUid(currentSnapshot.val()) !== uid) {
+            continue;
+        }
+
+        await db.ref(`user_mappings/${key}`).remove();
+        summary.deletedMappings += 1;
     }
 
     for (const [token, data] of Object.entries(shareTokens)) {
