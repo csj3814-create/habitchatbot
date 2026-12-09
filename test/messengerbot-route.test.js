@@ -667,6 +667,99 @@ test('messengerbot answers 200 with an apology when something fails, so the phon
     assert.match(response.json.reply, /일시적인 오류가 발생했어요/);
 });
 
+// 방 요청은 폰 한 대의 IP로 들어와 IP 제한에서 뺐다(utils/apiLimiter.js). 대신 보낸 사람별로 센다.
+test('messengerbot limits each sender per minute: one short notice, then silence', async () => {
+    let clock = 1000;
+    let dispatched = 0;
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks({
+            '../commands/today': {
+                handleToday: async () => {
+                    dispatched += 1;
+                    return 'TODAY';
+                }
+            }
+        })
+    );
+    const router = createMessengerbotRouter({
+        getChatSession() {
+            throw new Error('getChatSession should not be called for !오늘');
+        },
+        senderLimit: { max: 3, now: () => clock }
+    });
+    const ask = async (sender) => {
+        const response = await postJsonToRouter(router, { room: 'open-chat', msg: '!오늘', sender });
+        // 폰 스크립트가 예외 없이 읽도록 제한에 걸려도 200 으로 답한다.
+        assert.equal(response.status, 200);
+        return response.json.reply;
+    };
+
+    for (let i = 0; i < 3; i += 1) {
+        assert.equal(await ask('김해빛'), 'TODAY');
+    }
+
+    // 넘긴 첫 번에만 짧게 안내하고, 그 뒤로는 빈 답이라 폰이 방에 아무것도 올리지 않는다.
+    const notice = await ask('김해빛');
+    assert.match(notice, /1분 뒤에 다시/);
+    assert.ok(notice.length < 60, `notice should stay short, got ${notice.length} chars`);
+    assert.equal(await ask('김해빛'), '');
+    assert.equal(await ask('김해빛'), '');
+    assert.equal(dispatched, 3);
+
+    // 다른 사람은 따로 센다.
+    assert.equal(await ask('이해빛'), 'TODAY');
+
+    // 1분이 지나면 다시 답하고, 안내도 그 창에서 다시 한 번 할 수 있다.
+    clock += 60 * 1000;
+    for (let i = 0; i < 3; i += 1) {
+        assert.equal(await ask('김해빛'), 'TODAY');
+    }
+    assert.match(await ask('김해빛'), /1분 뒤에 다시/);
+    assert.equal(await ask('김해빛'), '');
+});
+
+test('messengerbot lets a sender ask 10 times a minute by default', async () => {
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    const router = createMessengerbotRouter({ getChatSession: () => null });
+
+    for (let i = 1; i <= 10; i += 1) {
+        const response = await postJsonToRouter(router, { room: 'open-chat', msg: '!오늘', sender: '김해빛' });
+        assert.equal(response.json.reply, 'TODAY', `request ${i}`);
+    }
+    const over = await postJsonToRouter(router, { room: 'open-chat', msg: '!오늘', sender: '김해빛' });
+    assert.match(over.json.reply, /1분 뒤에 다시/);
+});
+
+test('the sender limiter forgets senders whose minute has passed', () => {
+    const { createSenderLimiter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    let clock = 0;
+    const limiter = createSenderLimiter({ max: 1, windowMs: 60 * 1000, now: () => clock });
+
+    for (let i = 0; i < 500; i += 1) {
+        assert.equal(limiter.check(`회원${i}`), 'ok');
+    }
+    assert.equal(limiter.size(), 500);
+
+    // 1분 뒤 한 사람이 말하면 지난 창은 모두 지워지고 그 사람만 남는다.
+    clock += 60 * 1000;
+    assert.equal(limiter.check('회원0'), 'ok');
+    assert.equal(limiter.size(), 1);
+
+    // 창 안에서는 세던 것을 그대로 센다.
+    clock += 30 * 1000;
+    assert.equal(limiter.check('회원0'), 'notice');
+    assert.equal(limiter.check('회원0'), 'silent');
+    assert.equal(limiter.check('회원1'), 'ok');
+    assert.equal(limiter.size(), 2);
+});
+
 test('messengerbot share command replies with the app share-card link only', async () => {
     const { createMessengerbotRouter } = loadWithMocks(
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),

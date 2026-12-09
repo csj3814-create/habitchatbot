@@ -19,6 +19,8 @@ module.exports = {
     // 카카오 스킬 요청의 bot.id 가 이 값과 다르면 /api/chat 이 403 으로 막는다. 비어 있으면 막지 않는다.
     KAKAO_BOT_ID: (process.env.KAKAO_BOT_ID || '').trim(),
     RATE_LIMIT_MAX: parseInt(process.env.RATE_LIMIT_MAX, 10) || 30,
+    // 단톡방(/api/messengerbot) 보낸 사람 한 명이 1분에 받을 수 있는 답 수. 넘으면 한 번만 안내하고 조용히 둔다.
+    SENDER_RATE_LIMIT_MAX: parseInt(process.env.SENDER_RATE_LIMIT_MAX, 10) || 10,
     DAILY_YOUTUBE_RECOMMENDATION_ENABLED:
         process.env.DAILY_YOUTUBE_RECOMMENDATION_ENABLED !== 'false',
     DAILY_YOUTUBE_PLAYLIST_ID:

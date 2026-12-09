@@ -5,6 +5,7 @@
 const { Router } = require('express');
 const { GoogleGenerativeAIAbortError } = require('@google/generative-ai');
 
+const config = require('../config');
 const { apiKeyAuth } = require('../utils/apiKeyAuth');
 const { buildStudentAddressPrompt } = require('../utils/addressing');
 const { createChatIdentity } = require('../utils/chatIdentity');
@@ -82,6 +83,49 @@ const EMERGENCY_REPLY = /119|응급실/;
 const LENGTH_DIRECTIVE =
     '[단톡방 답변이에요. 본문은 공백 포함 250자 이내, 2~3문장으로 핵심만 쓰고, 이름은 한 번만 부르세요. 단, 응급 증상이나 위험 수치 안내는 이 길이 제한을 따르지 말고, 시스템 지침의 응급 안내(삼키지 못하거나 의식이 흐리면 입에 아무것도 넣지 말고 바로 119 등)를 한 문장도 빼지 말고 쓰세요.]';
 
+// 단톡방 요청은 폰 한 대의 IP로 와서 키가 맞으면 IP 제한에서 빠진다(utils/apiLimiter.js).
+// 대신 한 사람이 방을 도배하거나 Gemini 를 몰아 쓰지 못하게 보낸 사람(대화명)별로 1분씩 센다.
+const SENDER_LIMIT_WINDOW_MS = 60 * 1000;
+const SENDER_LIMIT_NOTICE = '⏳ 요청이 많아 잠깐 쉬어 갈게요. 1분 뒤에 다시 불러 주세요.';
+
+/**
+ * 보낸 사람별 고정 창(기본 1분) 카운터. check() 는 'ok', 'notice'(창에서 처음 넘김), 'silent'(그 뒤) 중 하나.
+ * 창이 끝난 사람은 다음 호출 때 지우므로, 들고 있는 수는 최근 1분 동안 말한 사람 수를 넘지 않는다.
+ */
+function createSenderLimiter({
+    max = config.SENDER_RATE_LIMIT_MAX,
+    windowMs = SENDER_LIMIT_WINDOW_MS,
+    now = Date.now
+} = {}) {
+    // Map 은 넣은 순서를 지킨다. 새 창은 늘 맨 뒤에 넣으므로 앞에서부터 끝난 창만 지우면 된다.
+    const windows = new Map();
+
+    function check(sender) {
+        const at = now();
+        for (const [key, entry] of windows) {
+            if (at - entry.startedAt < windowMs) break;
+            windows.delete(key);
+        }
+
+        const key = String(sender || '');
+        let entry = windows.get(key);
+        // 시계가 뒤로 가면 위 정리가 일찍 멈출 수 있어, 이 사람 창이 끝났는지는 따로 본다.
+        if (!entry || at - entry.startedAt >= windowMs) {
+            windows.delete(key);
+            entry = { startedAt: at, count: 0, notified: false };
+            windows.set(key, entry);
+        }
+
+        entry.count += 1;
+        if (entry.count <= max) return 'ok';
+        if (entry.notified) return 'silent';
+        entry.notified = true;
+        return 'notice';
+    }
+
+    return { check, size: () => windows.size };
+}
+
 function isYoutubeRecommendationCommand(command) {
     return command === '영상추천' || command === '추천영상' || command === '유튜브추천';
 }
@@ -126,8 +170,9 @@ function redactForLog(message) {
  *
  * Do not add a `room`-based check here expecting it to hold.
  */
-function createMessengerbotRouter({ getChatSession, videoMatcher }) {
+function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit }) {
     const router = Router();
+    const senderLimiter = createSenderLimiter(senderLimit);
 
     router.post('/', apiKeyAuth, async (req, res) => {
         const startedAt = Date.now();
@@ -135,6 +180,15 @@ function createMessengerbotRouter({ getChatSession, videoMatcher }) {
 
         if (!msg) {
             return res.status(400).json({ error: '메시지가 없습니다.' });
+        }
+
+        const limit = senderLimiter.check(sender);
+        if (limit !== 'ok') {
+            if (limit === 'notice') {
+                console.warn(`[MessengerBot] Sender over ${SENDER_LIMIT_WINDOW_MS / 1000}s limit: ${sender}`);
+            }
+            // 200 으로 보낸다. 빈 reply 면 폰 스크립트가 방에 아무것도 올리지 않는다(reply 가 있을 때만 올림).
+            return res.json({ reply: limit === 'notice' ? SENDER_LIMIT_NOTICE : '' });
         }
 
         const user = createChatIdentity({
@@ -375,4 +429,4 @@ ${LENGTH_DIRECTIVE}
     return router;
 }
 
-module.exports = { createMessengerbotRouter };
+module.exports = { createMessengerbotRouter, createSenderLimiter };

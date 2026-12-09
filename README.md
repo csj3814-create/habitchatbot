@@ -48,7 +48,8 @@ utils/
 | `RETENTION_INTERVAL_MS` | 삭제 잡 실행 주기 (기본 24시간) | 선택 |
 | `FIREBASE_DB_URL` | Firebase Realtime DB URL | 선택 |
 | `RENDER_URL` | Self-ping URL | 선택 |
-| `RATE_LIMIT_MAX` | 분당 최대 요청 수 | 선택 |
+| `RATE_LIMIT_MAX` | IP당 분당 최대 요청 수 (기본 30). 키가 맞는 `/api/messengerbot` 요청(단톡방 폰)은 세지 않습니다 | 선택 |
+| `SENDER_RATE_LIMIT_MAX` | 단톡방 보낸 사람 한 명당 분당 최대 답 수 (기본 10). 넘으면 한 번만 안내하고 그 1분 동안은 답하지 않습니다 | 선택 |
 | `DAILY_YOUTUBE_RECOMMENDATION_ENABLED` | `!오늘` 유튜브 추천 자동 첨부 여부 (`false`면 끔) | 선택 |
 | `DAILY_YOUTUBE_PLAYLIST_ID` | 매일 추천할 YouTube 플레이리스트 ID | 선택 |
 

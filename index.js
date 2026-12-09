@@ -2,7 +2,6 @@ require('dotenv').config();
 
 const express = require('express');
 const axios = require('axios');
-const rateLimit = require('express-rate-limit');
 const admin = require('firebase-admin');
 
 const config = require('./config');
@@ -11,6 +10,7 @@ const { createGeminiManager } = require('./utils/gemini');
 const { createVideoMatcher } = require('./utils/videoCatalog');
 const { createHabitLogger, isAllowedImageUrl } = require('./utils/habitLogger');
 const { shouldRunSelfPing } = require('./utils/selfPingWindow');
+const { createApiLimiter } = require('./utils/apiLimiter');
 const { createRetentionRunner } = require('./modules/retention');
 const { createKakaoRouter } = require('./routes/kakao');
 const { createMessengerbotRouter } = require('./routes/messengerbot');
@@ -52,20 +52,8 @@ const { checkAndLogHabits } = createHabitLogger(db);
 app.set('trust proxy', 1);
 app.use(express.json());
 
-const apiLimiter = rateLimit({
-    windowMs: 60 * 1000,
-    max: config.RATE_LIMIT_MAX,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-        version: '2.0',
-        template: {
-            outputs: [{ simpleText: { text: '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.' } }]
-        }
-    }
-});
-
-app.use('/api/', apiLimiter);
+// 키가 맞는 /api/messengerbot(단톡방 폰) 요청은 IP 제한에서 빠지고 보낸 사람별로 센다(utils/apiLimiter.js).
+app.use('/api/', createApiLimiter({ max: config.RATE_LIMIT_MAX }));
 
 function applyConnectCors(req, res) {
     const origin = req.headers.origin;

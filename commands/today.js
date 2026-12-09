@@ -15,6 +15,8 @@ const {
 } = require('../modules/statsHelpers');
 const { handleBestRecords } = require('./bestRecords');
 const { handleYoutubeRecommendation } = require('./youtubeRecommendation');
+// 밤 !오늘 을 본 사람이 바로 누를 수 있게 앱 주소를 한 줄로 붙인다(!안내 와 같은 짧은 주소).
+const { SHORT_APP_URL } = require('./guide');
 
 function getTodayDateStr(options = {}) {
     return options.now
@@ -87,7 +89,7 @@ async function handleToday(sender, options = {}) {
     }
 
     if (logs.length === 0) {
-        const emptyMessage = `📋 해빛스쿨 오늘의 기록 (${month}/${day})\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!\n\n🌟 첫 번째로 앱에 기록해보세요!\n오늘의 식단, 운동, 감사일기를 남겨보세요 💪`;
+        const emptyMessage = `📋 해빛스쿨 오늘의 기록 (${month}/${day})\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!\n\n🌟 첫 번째로 앱에 기록해보세요!\n오늘의 식단, 운동, 감사일기를 남겨보세요 💪\n${SHORT_APP_URL}`;
         return appendAutoSections(emptyMessage, dateStr, options);
     }
 
@@ -109,7 +111,7 @@ async function handleToday(sender, options = {}) {
     if (meditationCount > 0) msg += `🧘 마음챙김: ${meditationCount}건\n`;
     msg += `━━━━━━━━━━━━━━━\n`;
     msg += `💪 총 ${totalActivities}건의 습관 기록! 대단해요!\n\n`;
-    msg += `📱 나도 기록하러 가기 → 해빛스쿨 앱`;
+    msg += `📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}`;
 
     return appendAutoSections(msg, dateStr, options);
 }

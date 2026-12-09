@@ -1405,6 +1405,52 @@ test('handleToday appends a YouTube recommendation on ordinary KST dates', async
     assert.doesNotMatch(result, /BEST_/);
 });
 
+test('handleToday gives a tappable app address on empty and ordinary days and keeps the YouTube block last', async () => {
+    const { SHORT_APP_URL } = require('../commands/guide');
+    const loadToday = (logs) => loadWithMocks(
+        path.join(__dirname, '..', 'commands', 'today.js'),
+        {
+            '../modules/appFirebase': {
+                getGalleryByDate: async () => logs
+            },
+            '../modules/statsHelpers': {
+                hasDiet: () => true,
+                hasExercise: () => false,
+                hasSleep: () => false,
+                hasGratitude: () => false,
+                hasMeditation: () => false,
+                isActiveLog: () => true,
+                getKstDateStr: () => '2026-06-09'
+            },
+            './bestRecords': {
+                handleBestRecords: async () => {
+                    throw new Error('best records should not run on an ordinary date');
+                }
+            },
+            './youtubeRecommendation': {
+                handleYoutubeRecommendation: async () => 'YOUTUBE_REC'
+            }
+        }
+    );
+    const now = new Date('2026-06-09T22:30:00+09:00');
+
+    const empty = await loadToday([]).handleToday('테스트 사용자', { now });
+    assert.equal(
+        empty,
+        '📋 해빛스쿨 오늘의 기록 (6/9)\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!\n\n' +
+            '🌟 첫 번째로 앱에 기록해보세요!\n오늘의 식단, 운동, 감사일기를 남겨보세요 💪\n' +
+            `${SHORT_APP_URL}\n\nYOUTUBE_REC`
+    );
+
+    const ordinary = await loadToday([{ userId: 'a' }, { userId: 'b' }]).handleToday('테스트 사용자', { now });
+    assert.match(ordinary, /👥 참여자: 2명/);
+    // 유튜브 블록은 예전처럼 빈 줄 하나 뒤 맨 끝에 붙는다.
+    assert.ok(
+        ordinary.endsWith(`💪 총 2건의 습관 기록! 대단해요!\n\n📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}\n\nYOUTUBE_REC`),
+        `unexpected ending: ${JSON.stringify(ordinary.slice(-120))}`
+    );
+});
+
 test('handleToday appends weekly best records on KST Mondays', async () => {
     const queriedDates = [];
     const bestCalls = [];

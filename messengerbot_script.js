@@ -19,7 +19,10 @@
  * 예약 집계: !지난주베스트, !지난달베스트
  *
  * [v4 업데이트] 신규 멤버 온보딩
- * 오픈채팅봇 환영 메세지 감지 → 10초 후 자기소개 유도 + 앱 사용방법 안내
+ * 오픈채팅봇 환영 메세지 감지 → 5초 후 자기소개 유도 + 앱 사용방법 안내
+ *
+ * [v5 업데이트] 환영 답장 끝에 앱 주소와 !안내.
+ * 서버가 2xx가 아닌 답(401, 429, Render 오류 페이지)을 줘도 예외로 버리지 않고 읽는다.
  */
 
 const SERVER_URL = "https://habitchatbot.onrender.com/api/messengerbot";
@@ -48,6 +51,16 @@ const API_KEY = "PUT_YOUR_MESSENGER_API_KEY_HERE";
 
 function normalizeMessageText(text) {
     return String(text || "").replace(/\s+/g, " ").trim();
+}
+
+// 서버 답 본문을 JSON으로 읽는다. 오류 페이지(HTML)나 빈 본문처럼 JSON이 아니면 null.
+function parseServerReply(text) {
+    try {
+        var parsed = JSON.parse(String(text));
+        return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (e) {
+        return null;
+    }
 }
 
 function isOpenChatBotWelcomeMessage(sender, msg) {
@@ -105,7 +118,9 @@ function response(room, msg, sender, isGroupChat, replier, imageDB, packageName)
                 java.lang.Thread.sleep(5000);
                 replier.reply("새로 오신 분 환영합니다 😊\n"
                     + "간단한 자기소개 부탁드려도 될까요?\n\n"
-                    + "여러분, 환영해 주세요! 🎉");
+                    + "여러분, 환영해 주세요! 🎉\n\n"
+                    + "https://habitschool.kr/ (첫 기록 200P)\n"
+                    + "!안내");
             }).start();
             return;
         }
@@ -140,19 +155,33 @@ function response(room, msg, sender, isGroupChat, replier, imageDB, packageName)
             .header("x-api-key", API_KEY)
             .requestBody(JSON.stringify(postData))
             .ignoreContentType(true)
+            // 2xx가 아니어도 예외로 버리지 않고 본문을 읽는다. JSON에 reply가 있을 때만 방에 올린다.
+            .ignoreHttpErrors(true)
             .timeout(SERVER_TIMEOUT_MS)
             .post();
 
-        // 서버 응답 (JSON 형식: {"reply": "..."})
-        var responseJson = JSON.parse(document.body().text());
+        var bodyText = String(document.body().text());
         // "수신" 로그 시각과 비교하면 지연이 서버인지 폰인지 바로 보인다.
         Log.i("서버 응답 " + (Date.now() - requestStartedAt) + "ms / 메시지: " + cleanMsg);
 
-        if (responseJson && responseJson.reply) {
+        // 서버 응답 (JSON 형식: {"reply": "..."})
+        var responseJson = parseServerReply(bodyText);
+        if (!responseJson) {
+            // Render 오류 페이지 등. 방에는 아무것도 올리지 않는다.
+            Log.e("서버 응답을 읽지 못함: " + bodyText.substring(0, 100));
+            return;
+        }
+
+        if (responseJson.error) {
+            // 401(키 틀림)·400 등. 폰의 API_KEY가 Render 값과 같은지 확인한다.
+            Log.e("서버 거절: " + responseJson.error);
+        }
+
+        if (responseJson.reply) {
             replier.reply(responseJson.reply);
         }
 
-        if (responseJson && responseJson.followups && responseJson.followups.length) {
+        if (responseJson.followups && responseJson.followups.length) {
             for (var index = 0; index < responseJson.followups.length; index++) {
                 var followup = responseJson.followups[index];
                 if (!followup) {
