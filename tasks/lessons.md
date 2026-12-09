@@ -280,5 +280,4 @@
 
 ### 워크트리를 지우기 전에 node_modules 정션부터 뗀다
 - 실수(2026-12-09): 워크트리 node_modules 를 본 폴더 node_modules 정션으로 연결해 두고 `git worktree remove` 를 했더니, 정션을 따라 본 폴더 node_modules 내용이 지워졌다(npm ci 로 복구, 커밋된 것은 영향 없음).
-- Rule: 정션을 쓴 워크트리는 `cmd /c rmdir <worktree>
-ode_modules`(링크만 지움)로 정션을 먼저 떼고 나서 `git worktree remove` 한다. 지운 뒤 본 폴더 `ls node_modules | wc -l` 로 확인한다.
+- Rule: 정션을 쓴 워크트리는 `cmd /c rmdir "<worktree>\node_modules"`(링크만 지움)로 정션을 먼저 떼고 나서 `git worktree remove` 한다. 지운 뒤 본 폴더 `ls node_modules | wc -l` 로 확인한다.
