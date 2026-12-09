@@ -10,6 +10,11 @@
  * follows the web client's continuation calls instead. The result is committed
  * so the server never scrapes YouTube itself; it embeds these titles at boot
  * (utils/videoCatalog.js).
+ *
+ * Each playlist is decided on its own (decidePlaylist), so one bad fetch no
+ * longer holds back the other. When a playlist is kept as it was, the file is
+ * still written and the script exits with STALE_EXIT_CODE; the workflow
+ * commits what did update and then opens an issue.
  */
 
 const fs = require('fs');
@@ -24,6 +29,9 @@ const PLAYLISTS = [
 const OUTPUT_PATH = path.join(__dirname, '..', 'data', 'videoCatalog.json');
 const USER_AGENT =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36';
+const REPLACE_RATIO = 0.8;
+// Kept in step with the "Refresh catalog" step of update-video-catalog.yml.
+const STALE_EXIT_CODE = 2;
 
 function collect(node, videos, continuations) {
     if (!node || typeof node !== 'object') return;
@@ -92,28 +100,78 @@ function loadExisting() {
     }
 }
 
-async function main() {
-    const existing = loadExisting();
+/**
+ * One playlist's next entries. `fetched` is this run's list as YouTube gave it
+ * (newest first), or null when the fetch failed; `existing` is the playlist's
+ * current entries in catalog order. `action` is 'replaced', 'merged' or 'kept'.
+ */
+function decidePlaylist(fetched, existing) {
+    if (!fetched) return { videos: existing, action: 'kept' };
+
+    // Close to the old count: take it as is, so a few real removals go through.
+    if (fetched.length >= existing.length * REPLACE_RATIO) {
+        return { videos: fetched, action: 'replaced' };
+    }
+
+    // Fewer than before. Since 2026-11 the shorts page gives only its newest
+    // 100 and the continuation comes back empty, so put those first and keep
+    // the older ones it no longer shows. With no id in common there may be a
+    // gap in between, or this is a consent wall / half-rendered page: never
+    // shrink the list on that, keep it as it was.
+    const fetchedIds = new Set(fetched.map((video) => video.id));
+    if (!existing.some((video) => fetchedIds.has(video.id))) {
+        return { videos: existing, action: 'kept' };
+    }
+    return {
+        videos: [...fetched, ...existing.filter((video) => !fetchedIds.has(video.id))],
+        action: 'merged'
+    };
+}
+
+/**
+ * The next catalog, one playlist at a time: a playlist that fails or comes
+ * back unusable keeps its entries and the others still update.
+ */
+async function buildCatalog(existing, { fetchVideos = fetchPlaylist, playlists = PLAYLISTS } = {}) {
     const catalog = [];
+    const results = [];
 
-    for (const playlist of PLAYLISTS) {
-        const videos = await fetchPlaylist(playlist.id);
-        const before = existing.filter((video) => video.kind === playlist.kind).length;
-
-        // A half-rendered page or a consent wall looks like a playlist that lost
-        // most of its videos. Refuse to commit that; a real removal of a few
-        // videos still goes through.
-        if (videos.length < before * 0.8) {
-            throw new Error(
-                `${playlist.id}: got ${videos.length} videos, had ${before}. Not overwriting.`
-            );
+    for (const playlist of playlists) {
+        const label = `${playlist.id} (${playlist.kind})`;
+        const before = existing.filter((video) => video.kind === playlist.kind);
+        let fetched = null;
+        let error = null;
+        try {
+            fetched = (await fetchVideos(playlist.id)).map((video) => ({
+                kind: playlist.kind,
+                id: video.id,
+                title: video.title
+            }));
+        } catch (fetchError) {
+            error = fetchError;
         }
 
-        videos.forEach((video) => {
-            catalog.push({ kind: playlist.kind, id: video.id, title: video.title });
-        });
-        console.log(`${playlist.id} (${playlist.kind}): ${videos.length} videos (was ${before})`);
+        const { videos, action } = decidePlaylist(fetched, before);
+        let message = `${label}: ${videos.length} videos (was ${before.length})`;
+        if (error) {
+            message = `${label}: fetch failed (${error.message}). Kept ${before.length} videos.`;
+        } else if (action === 'kept') {
+            message = `${label}: got ${fetched.length} videos, had ${before.length}, none in common. Not overwriting.`;
+        } else if (action === 'merged') {
+            message += `: got the newest ${fetched.length}, kept ${videos.length - fetched.length} older ones`;
+        }
+
+        catalog.push(...videos);
+        results.push({ kind: playlist.kind, action, message });
     }
+
+    return { catalog, results };
+}
+
+async function main() {
+    const existing = loadExisting();
+    const { catalog, results } = await buildCatalog(existing);
+    results.forEach(({ action, message }) => (action === 'kept' ? console.warn : console.log)(message));
 
     const known = new Set(existing.map((video) => video.id));
     const added = catalog.filter((video) => !known.has(video.id));
@@ -122,9 +180,18 @@ async function main() {
     fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true });
     fs.writeFileSync(OUTPUT_PATH, `${JSON.stringify(catalog, null, 1)}\n`);
     console.log(`Wrote ${catalog.length} videos (${added.length} new) to ${OUTPUT_PATH}`);
+
+    if (results.some((result) => result.action === 'kept')) {
+        console.warn(`A playlist was kept as it was (exit ${STALE_EXIT_CODE}).`);
+        process.exitCode = STALE_EXIT_CODE;
+    }
 }
 
-main().catch((error) => {
-    console.error(error.message);
-    process.exit(1);
-});
+if (require.main === module) {
+    main().catch((error) => {
+        console.error(error.message);
+        process.exit(1);
+    });
+}
+
+module.exports = { PLAYLISTS, STALE_EXIT_CODE, buildCatalog, decidePlaylist };

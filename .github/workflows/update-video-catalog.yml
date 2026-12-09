@@ -3,6 +3,10 @@ name: Update Video Catalog
 # Weekly check of the 출연 영상 playlists. New videos land in
 # data/videoCatalog.json as a commit on main, which the server picks up on its
 # next deploy. No commit when nothing changed.
+#
+# Each playlist is refreshed on its own. When one is kept as it was (fetch
+# failed, or nothing in common with what we had), the other one is still
+# committed, and the run then fails and opens an issue.
 
 on:
   schedule:
@@ -12,21 +16,34 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
-      - run: npm ci --omit=optional --ignore-scripts
+      # Full install, as in test.yml: the test suite needs sharp's binaries.
+      - run: npm ci
 
-      - run: node scripts/update_video_catalog.js
+      # Exit 2 (STALE_EXIT_CODE in the script) = a playlist was kept as it
+      # was; the file is still written with the one that did update.
+      - name: Refresh catalog
+        id: refresh
+        run: |
+          status=0
+          node scripts/update_video_catalog.js || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ] && [ "$status" -ne 2 ]; then exit "$status"; fi
+
+      - name: Test with the new catalog
+        run: npm test
 
       - name: Commit if changed
         run: |
@@ -39,3 +56,24 @@ jobs:
           git add data/videoCatalog.json
           git commit -m "Refresh 출연 영상 catalog"
           git push
+
+      - name: Fail when a playlist was kept as it was
+        if: steps.refresh.outputs.status == '2'
+        run: |
+          echo "::error::A playlist was kept as it was. See the Refresh catalog step."
+          exit 1
+
+      - name: Open an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Weekly video catalog refresh needs a look
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          open_titles=$(gh issue list --state open --limit 100 --json title --jq '.[].title')
+          if grep -Fxq "$TITLE" <<< "$open_titles"; then
+            echo "An open issue already tracks this. Not opening another."
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --body "The weekly 출연 영상 catalog refresh failed or kept a playlist as it was. Run: $RUN_URL"
