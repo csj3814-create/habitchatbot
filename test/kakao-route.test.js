@@ -4,7 +4,8 @@ const http = require('node:http');
 const path = require('node:path');
 
 // 라우터는 kakaoBotId 를 받지 않으면 config.KAKAO_BOT_ID 를 쓴다. 셸에 KAKAO_BOT_ID 가 있어도 테스트가 403 을
-// 받지 않게 config 를 읽기 전에 지운다. 값이 있어야 하는 테스트는 kakaoBotId 로 직접 넘긴다.
+// 받지 않게 config 를 읽기 전에 지우고, 라우터를 만드는 곳마다 kakaoBotId 를 직접 넘긴다('' 는 확인하지 않음).
+// 같은 프로세스의 다른 테스트 파일이 config 를 먼저 읽어도(--test-isolation=none) 셸 값을 쓰지 않는다.
 delete process.env.KAKAO_BOT_ID;
 
 function loadWithMocks(targetPath, mocks) {
@@ -137,6 +138,7 @@ test('kakao accepts a pasted !연결 <코드> instead of dropping it into the AI
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             throw new Error('a link code must never reach Gemini');
         },
@@ -220,6 +222,7 @@ test('kakao help commands return immediately without habit logging or Gemini ses
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             chatSessionCalls += 1;
             throw new Error('getChatSession should not be called for help commands');
@@ -297,6 +300,7 @@ test('kakao freeform prompt treats the user as a Habits School student', async (
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             return {
                 async sendMessage(prompt) {
@@ -390,6 +394,7 @@ test('kakao share command replies with the app share-card link in one bubble', a
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             throw new Error('getChatSession should not be called for share command');
         },
@@ -471,6 +476,7 @@ test('kakao routes static video links and haebit record alias without habit logg
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             throw new Error('getChatSession should not be called for static video or haebit commands');
         },
@@ -572,6 +578,7 @@ test('kakao routes best-record commands without habit logging or Gemini', async 
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             throw new Error('getChatSession should not be called for best-record commands');
         },
@@ -649,6 +656,7 @@ test('kakao routes YouTube recommendation commands without habit logging or Gemi
 
     const router = createKakaoRouter({
         db: {},
+        kakaoBotId: '',
         getChatSession() {
             throw new Error('getChatSession should not be called for YouTube recommendation commands');
         },
@@ -681,7 +689,7 @@ function loadKakaoAiRouter({
     imageFetches = [],
     isAllowedImageUrl = () => false,
     imageData = null,
-    kakaoBotId,
+    kakaoBotId = '',
     commandMocks = {}
 }) {
     const mocks = {

@@ -23,7 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # npm ci and npm test run dependency code, so the write token is not
-      # left in .git/config. Only the push in "Commit if changed" gets it.
+      # left in .git/config for them. The "Commit if changed" and "Open an
+      # issue" steps get it through env; the commit step skips git hooks,
+      # which dependency code could have planted.
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
@@ -61,8 +63,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add data/videoCatalog.json
-          git commit -m "Refresh 출연 영상 catalog"
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF}"
+          git -c core.hooksPath=/dev/null commit -m "Refresh 출연 영상 catalog"
+          git -c core.hooksPath=/dev/null push --no-verify "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF}"
 
       - name: Fail when a playlist was kept as it was
         if: steps.refresh.outputs.status == '2'

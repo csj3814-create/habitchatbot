@@ -121,7 +121,7 @@ function response(room, msg, sender, isGroupChat, replier, imageDB, packageName)
                     + "간단한 자기소개 부탁드려도 될까요?\n\n"
                     + "여러분, 환영해 주세요! 🎉\n\n"
                     + "https://habitschool.kr/ (첫 기록 200P)\n"
-                    + "!안내");
+                    + "사용법이 궁금하면 !안내");
             }).start();
             return;
         }

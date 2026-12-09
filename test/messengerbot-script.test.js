@@ -151,7 +151,7 @@ test('messengerbot script only sends onboarding replies for open-chat bot welcom
     // 폰 스크립트는 서버 코드를 못 읽으니 주소가 commands/guide.js 와 같은지 여기서 지킨다.
     const { SHORT_APP_URL } = require('../commands/guide');
     assert.ok(
-        replies[0].endsWith(`\n\n${SHORT_APP_URL} (첫 기록 200P)\n!안내`),
+        replies[0].endsWith(`\n\n${SHORT_APP_URL} (첫 기록 200P)\n사용법이 궁금하면 !안내`),
         `welcome should end with the app address and !안내, got ${JSON.stringify(replies[0])}`
     );
 });
