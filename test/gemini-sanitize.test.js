@@ -173,9 +173,18 @@ test('the medical safety block follows the emergency block and the emergency blo
     assert.match(danger, /혈압 180\/120 이상\(둘 중 하나만 넘어도\)/);
 
     const safety = SYSTEM_INSTRUCTION.slice(safetyStart, coachingStart);
-    assert.match(safety, /진단하지 마세요/);
-    assert.match(safety, /약을 시작하거나 끊거나 용량을 바꾸라고 권하지 마세요/);
-    assert.match(safety, /담당 의사/);
+    // 일반 건강 정보 질문은 '전문의와 상의하세요'로 넘기지 않고 알려진 내용부터 답한다(2026-12-09).
+    // 이 줄이 금지 줄보다 앞에 있어야 모델이 금지를 모든 건강 질문으로 넓히지 않는다.
+    const safetyLines = safety.split('\n').filter((line) => line.startsWith('- '));
+    assert.match(safetyLines[0], /^- 건강 정보 질문/);
+    assert.match(safetyLines[0], /첫 문장에서 지금까지 알려진 쪽으로 결론을 말하세요/);
+    assert.match(safetyLines[0], /실천 방법\(무엇을, 얼마나, 어떻게\)/);
+    assert.match(safetyLines[0], /"사람마다 다를 수 있다", "전문의와 상의하세요"로 답을 대신하지 마세요/);
+    assert.match(safetyLines[0], /개인 상황[^.]*때만 마지막에 한 문장으로/);
+    assert.match(safety, /이 회원에게 병이 있다·없다, 무슨 병이라고 진단하지 마세요/);
+    assert.match(safety, /이 회원에게 약을 시작하거나 끊거나 용량을 바꾸라고 권하지 마세요/);
+    assert.match(safety, /처방한 담당 의사/);
+    assert.match(safety, /일반적인 상호작용이나 복용 요령[^.]*일반 정보로 설명하고/);
     const trend = safety.split('\n').find((line) => line.startsWith('- 한두 번 잰 값으로'));
     assert.ok(trend, 'trend line inside the medical safety block');
     assert.match(trend, /좋아졌다·나빠졌다고 흐름을 판정하지 마세요/);
