@@ -25,8 +25,14 @@ const EXPIRING_TOKEN_PATHS = ['chatbot_connect_tokens', 'share_card_tokens'];
 // 앱 Auth getUsers 한 번에 물을 수 있는 최대 uid 수(firebase-admin 제한).
 const AUTH_LOOKUP_BATCH_SIZE = 100;
 // 없는 계정이 이 건수를 넘고 조회한 uid 의 이 비율도 넘으면 지우지 않는다.
-const MAX_MISSING_ACCOUNTS = 3;
+// 건수는 RETENTION_MAX_DELETED_ACCOUNTS 로 바꿀 수 있다(실제 탈퇴가 몰려 멈췄을 때 확인 후 한 번 올린다).
+const DEFAULT_MAX_DELETED_ACCOUNTS = 3;
 const MAX_MISSING_RATIO = 0.2;
+
+// 0 이상의 정수만 받는다. 잘못된 값이면 기본값으로 둔다(멈춤 기준이 사라져 한꺼번에 지우는 일이 없게).
+function toMaxDeletedAccounts(value) {
+    return Number.isInteger(value) && value >= 0 ? value : DEFAULT_MAX_DELETED_ACCOUNTS;
+}
 
 function toTimestampMs(value) {
     if (!value) {
@@ -134,13 +140,16 @@ function readGoogleUid(node) {
  *
  * 멈춤(fail closed):
  *   - 모든 uid 를 조회한 뒤에만 지운다. getUsers 가 한 번이라도 실패하면 예외가 그대로 나가고 아무것도 지우지 않는다.
- *   - 없는 계정이 3건을 넘고 조회한 uid 의 20%도 넘으면 지우지 않는다(자격 증명이 다른 프로젝트를 가리키는 등).
+ *   - 없는 계정이 maxDeletedAccounts(기본 3)건을 넘고 조회한 uid 의 20%도 넘으면 지우지 않는다
+ *     (자격 증명이 다른 프로젝트를 가리키는 등. 실제 탈퇴가 몰려도 멈춘다).
  *
  * @param {object} db Realtime DB (`ref(path).once('value')`, `ref(path).remove()`)
  * @param {object} options
  * @param {(identifiers: {uid: string}[]) => Promise<{notFound: {uid: string}[]}>} options.getUsers 앱 Auth getUsers
+ * @param {number} [options.maxDeletedAccounts] 멈춤 기준 건수(기본 3)
  */
-async function purgeDeletedAccountLinks(db, { getUsers }) {
+async function purgeDeletedAccountLinks(db, { getUsers, maxDeletedAccounts = DEFAULT_MAX_DELETED_ACCOUNTS }) {
+    const maxMissing = toMaxDeletedAccounts(maxDeletedAccounts);
     const summary = { queried: 0, notFound: 0, deletedMappings: 0, deletedShareTokens: 0, stopped: false };
 
     const [mappingsSnapshot, shareTokensSnapshot] = await Promise.all([
@@ -171,7 +180,7 @@ async function purgeDeletedAccountLinks(db, { getUsers }) {
 
     summary.notFound = missing.size;
 
-    if (missing.size > MAX_MISSING_ACCOUNTS && missing.size > uids.length * MAX_MISSING_RATIO) {
+    if (missing.size > maxMissing && missing.size > uids.length * MAX_MISSING_RATIO) {
         summary.stopped = true;
         return summary;
     }
@@ -208,8 +217,10 @@ async function purgeDeletedAccountLinks(db, { getUsers }) {
  *
  * `getAppAuth` 는 앱 프로젝트의 Firebase Auth(없으면 null)를 돌려준다. 없으면 탈퇴 회원 정리를 건너뛴다.
  * 두 정리는 따로 실패한다: 한쪽이 실패해도 다른 쪽은 돈다.
+ * `maxDeletedAccounts` 는 탈퇴 회원 정리의 멈춤 기준 건수다(config.RETENTION_MAX_DELETED_ACCOUNTS).
  */
-function createRetentionRunner(db, { retentionDays = 30, getAppAuth = null } = {}) {
+function createRetentionRunner(db, { retentionDays = 30, getAppAuth = null, maxDeletedAccounts = DEFAULT_MAX_DELETED_ACCOUNTS } = {}) {
+    const maxMissing = toMaxDeletedAccounts(maxDeletedAccounts);
     let running = false;
 
     async function runUnlinkedPurge() {
@@ -237,14 +248,18 @@ function createRetentionRunner(db, { retentionDays = 30, getAppAuth = null } = {
             }
 
             const summary = await purgeDeletedAccountLinks(db, {
-                getUsers: (identifiers) => appAuth.getUsers(identifiers)
+                getUsers: (identifiers) => appAuth.getUsers(identifiers),
+                maxDeletedAccounts: maxMissing
             });
 
             if (summary.stopped) {
+                // 멈춘 실행은 아무것도 지우지 않고 건수만 남긴다. 두 원인 중 어느 쪽인지 사람이 확인해야 한다.
                 console.warn(
                     `[Retention] ${summary.notFound} of ${summary.queried} linked app accounts were not found ` +
-                    `(more than ${MAX_MISSING_ACCOUNTS} and ${MAX_MISSING_RATIO * 100}%). ` +
-                    'Deleted nothing; check that the app credentials point at the right project.'
+                    `(more than ${maxMissing} and ${MAX_MISSING_RATIO * 100}%). Deleted nothing. ` +
+                    'Either that many members really deleted their app accounts, or the app credentials ' +
+                    'point at another Firebase project. After checking, set RETENTION_MAX_DELETED_ACCOUNTS ' +
+                    `to ${summary.notFound} for one run, then set it back.`
                 );
                 return;
             }

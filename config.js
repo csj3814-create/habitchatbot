@@ -32,6 +32,12 @@ module.exports = {
     })(),
     RETENTION_PURGE_ENABLED: process.env.RETENTION_PURGE_ENABLED !== 'false',
     RETENTION_INTERVAL_MS: parseInt(process.env.RETENTION_INTERVAL_MS, 10) || 24 * 60 * 60 * 1000,
+    // 탈퇴 회원 연결 정보 정리는 앱 Auth 에 없는 계정이 이 건수를 넘고 20%도 넘으면 멈춘다.
+    // 실제 탈퇴가 몰려 멈췄을 때 확인한 뒤 한 번만 올리고 되돌린다(README 참고).
+    RETENTION_MAX_DELETED_ACCOUNTS: (() => {
+        const parsed = parseInt(process.env.RETENTION_MAX_DELETED_ACCOUNTS, 10);
+        return Number.isNaN(parsed) || parsed < 0 ? 3 : parsed;
+    })(),
     FIREBASE_DB_URL:
         process.env.FIREBASE_DB_URL ||
         'https://habitchatbot-default-rtdb.asia-southeast1.firebasedatabase.app/'

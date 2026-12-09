@@ -340,6 +340,40 @@ test('deleted-account cleanup guard needs both more than 3 and more than 20 perc
     assert.equal(boundarySummary.deletedMappings, 4);
 });
 
+test('deleted-account cleanup takes a higher floor so real withdrawals can be cleared after checking', async () => {
+    // 12명 중 4명이 실제로 탈퇴하면 기본 기준(3건)으로는 매번 멈춘다.
+    const kept = uidList('kept', 8);
+    const gone = uidList('gone', 4);
+    const data = {
+        user_mappings: mappingsFor([...kept, ...gone]),
+        haebit_share_tokens: { goneToken: { googleUid: 'gone-0' } }
+    };
+
+    const stoppedDb = createFakeDb(data);
+    const stopped = await purgeDeletedAccountLinks(stoppedDb, { getUsers: createFakeGetUsers(kept) });
+    assert.equal(stopped.stopped, true);
+    assert.deepEqual(stoppedDb.removed, []);
+
+    const raisedDb = createFakeDb(data);
+    const raised = await purgeDeletedAccountLinks(raisedDb, { getUsers: createFakeGetUsers(kept), maxDeletedAccounts: 4 });
+    assert.deepEqual(raised, { queried: 12, notFound: 4, deletedMappings: 4, deletedShareTokens: 1, stopped: false });
+
+    // 올린 기준보다 많으면 여전히 멈춘다.
+    const moreGone = uidList('gone', 5);
+    const moreDb = createFakeDb({ user_mappings: mappingsFor([...kept, ...moreGone]) });
+    const more = await purgeDeletedAccountLinks(moreDb, { getUsers: createFakeGetUsers(kept), maxDeletedAccounts: 4 });
+    assert.equal(more.stopped, true);
+    assert.deepEqual(moreDb.removed, []);
+
+    // 잘못된 기준은 기본값 3으로 둔다. 기준이 사라져 한꺼번에 지우면 안 된다.
+    for (const maxDeletedAccounts of [NaN, -1, 2.5, '10', null, Infinity]) {
+        const invalidDb = createFakeDb(data);
+        const invalid = await purgeDeletedAccountLinks(invalidDb, { getUsers: createFakeGetUsers(kept), maxDeletedAccounts });
+        assert.equal(invalid.stopped, true, `maxDeletedAccounts=${String(maxDeletedAccounts)}`);
+        assert.deepEqual(invalidDb.removed, []);
+    }
+});
+
 test('deleted-account cleanup asks app Auth at most 100 uids at a time', async () => {
     const uids = uidList('kept', 250);
     const db = createFakeDb({ user_mappings: mappingsFor(uids) });
@@ -471,4 +505,89 @@ test('retention runner still cleans deleted-account links when the chat record p
     assert.equal(result, null);
     assert.ok(lines.some((line) => line.includes('Purge failed')));
     assert.deepEqual([...db.removed].sort(), ['haebit_share_tokens/goneToken', 'user_mappings/messengerbot:탈퇴한사람']);
+});
+
+test('retention runner still purges old chat records when the deleted-account cleanup fails', async () => {
+    // 위 테스트의 반대 방향: Auth 조회가 실패하거나 앱 Firebase 를 못 열어도 연결하지 않은 기록 정리는 지운다.
+    const failingAppAuths = [
+        () => ({ getUsers: createFakeGetUsers([], { failOnCall: 1 }) }),
+        () => { throw new Error('app firebase unavailable'); }
+    ];
+
+    for (const getAppAuth of failingAppAuths) {
+        const db = createFakeDb({
+            users: { 'messengerbot:오래된사람': { records: { '1': { timestamp: daysAgo(45) } } } },
+            user_mappings: { 'messengerbot:탈퇴한사람': { googleUid: 'gone-1' } },
+            chatbot_connect_tokens: { expiredToken: { expiresAt: daysAgo(1) } },
+            haebit_share_tokens: { goneToken: { googleUid: 'gone-1' } }
+        });
+
+        const { result, lines } = await captureConsole(() => createRetentionRunner(db, { getAppAuth })());
+
+        assert.equal(result.deletedUsers, 1);
+        assert.equal(result.deletedTokens, 1);
+        assert.deepEqual([...db.removed].sort(), ['chatbot_connect_tokens/expiredToken', 'users/messengerbot:오래된사람']);
+        assert.ok(db.state.user_mappings['messengerbot:탈퇴한사람']);
+        assert.ok(db.state.haebit_share_tokens.goneToken);
+        assert.ok(lines.some((line) => line.includes('cleanup failed')));
+    }
+});
+
+test('retention runner passes the configured floor and its warning names both causes and the env var', async () => {
+    const kept = uidList('kept', 8);
+    const gone = uidList('gone', 4);
+    const data = { user_mappings: mappingsFor([...kept, ...gone]) };
+
+    const stoppedDb = createFakeDb(data);
+    const stoppedAuth = { getUsers: createFakeGetUsers(kept) };
+    const stopped = await captureConsole(() => createRetentionRunner(stoppedDb, { getAppAuth: () => stoppedAuth })());
+    assert.deepEqual(stoppedDb.removed, []);
+    const warning = stopped.lines.find((line) => line.includes('4 of 12'));
+    assert.ok(warning, 'stopped run must warn with counts');
+    assert.match(warning, /more than 3 and 20%/);
+    assert.match(warning, /really deleted their app accounts/);
+    assert.match(warning, /another Firebase project/);
+    assert.match(warning, /set RETENTION_MAX_DELETED_ACCOUNTS to 4 for one run, then set it back/);
+
+    const raisedDb = createFakeDb(data);
+    const raisedAuth = { getUsers: createFakeGetUsers(kept) };
+    const raised = await captureConsole(() => createRetentionRunner(raisedDb, {
+        getAppAuth: () => raisedAuth,
+        maxDeletedAccounts: 4
+    })());
+    assert.deepEqual([...raisedDb.removed].sort(), gone.map((uid) => `user_mappings/messengerbot:${uid}`).sort());
+    assert.match(raised.lines.join('\n'), /removed 4 chat links and 0 share tokens/);
+
+    // 로그는 건수만 남긴다.
+    const logText = [...stopped.lines, ...raised.lines].join('\n');
+    for (const uid of [...kept, ...gone]) {
+        assert.ok(!logText.includes(uid), `log must not contain ${uid}`);
+    }
+});
+
+test('RETENTION_MAX_DELETED_ACCOUNTS is read from the environment and falls back to 3', () => {
+    const configPath = require.resolve('../config');
+    const originalEnv = process.env.RETENTION_MAX_DELETED_ACCOUNTS;
+    const originalCache = require.cache[configPath];
+
+    function load(value) {
+        if (value === undefined) delete process.env.RETENTION_MAX_DELETED_ACCOUNTS;
+        else process.env.RETENTION_MAX_DELETED_ACCOUNTS = value;
+        delete require.cache[configPath];
+        return require('../config').RETENTION_MAX_DELETED_ACCOUNTS;
+    }
+
+    try {
+        assert.equal(load(undefined), 3);
+        assert.equal(load('6'), 6);
+        assert.equal(load('0'), 0);
+        assert.equal(load(''), 3);
+        assert.equal(load('abc'), 3);
+        assert.equal(load('-1'), 3);
+    } finally {
+        if (originalEnv === undefined) delete process.env.RETENTION_MAX_DELETED_ACCOUNTS;
+        else process.env.RETENTION_MAX_DELETED_ACCOUNTS = originalEnv;
+        delete require.cache[configPath];
+        if (originalCache) require.cache[configPath] = originalCache;
+    }
 });
