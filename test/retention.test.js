@@ -1,7 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { purgeUnlinkedChatData, latestRecordTimestamp } = require('../modules/retention');
+const {
+    purgeUnlinkedChatData,
+    purgeDeletedAccountLinks,
+    createRetentionRunner,
+    latestRecordTimestamp
+} = require('../modules/retention');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = new Date('2026-08-15T00:00:00.000Z').getTime();
@@ -177,4 +182,244 @@ test('purge tolerates a database with none of the expected paths', async () => {
     const summary = await purgeUnlinkedChatData(db, { retentionDays: 30, now: NOW });
 
     assert.deepEqual(summary, { scanned: 0, deletedUsers: 0, deletedTokens: 0 });
+});
+
+test('purge leaves linked mappings and share tokens alone', async () => {
+    // 탈퇴 회원 정리는 따로 하는 단계다. 이 정리는 연결 정보와 공유 링크를 건드리지 않는다.
+    const db = createFakeDb({
+        users: {},
+        user_mappings: { 'messengerbot:연결된사람': { googleUid: 'uid-1' } },
+        chatbot_connect_tokens: {},
+        haebit_share_tokens: { shareToken: { googleUid: 'uid-1', recordDate: '2026-01-01' } }
+    });
+
+    await purgeUnlinkedChatData(db, { retentionDays: 30, now: NOW });
+
+    assert.deepEqual(db.removed, []);
+});
+
+/**
+ * 앱 Auth getUsers 흉내. `existingUids` 에 있는 uid 만 있다고 답하고, 받은 묶음을 `calls` 에 남긴다.
+ * `failOnCall` 번째 호출은 실패한다.
+ */
+function createFakeGetUsers(existingUids, { failOnCall = 0 } = {}) {
+    const existing = new Set(existingUids);
+    const calls = [];
+
+    async function getUsers(identifiers) {
+        calls.push(identifiers);
+        if (calls.length === failOnCall) {
+            throw new Error('auth unavailable');
+        }
+        return {
+            users: identifiers.filter(({ uid }) => existing.has(uid)).map(({ uid }) => ({ uid })),
+            notFound: identifiers.filter(({ uid }) => !existing.has(uid))
+        };
+    }
+
+    getUsers.calls = calls;
+    return getUsers;
+}
+
+function mappingsFor(uids) {
+    return Object.fromEntries(uids.map((uid) => [`messengerbot:${uid}`, { googleUid: uid }]));
+}
+
+function uidList(prefix, count) {
+    return Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+}
+
+async function captureConsole(fn) {
+    const lines = [];
+    const original = { log: console.log, warn: console.warn, error: console.error };
+    for (const method of Object.keys(original)) {
+        console[method] = (...args) => lines.push(args.join(' '));
+    }
+    try {
+        return { result: await fn(), lines };
+    } finally {
+        Object.assign(console, original);
+    }
+}
+
+test('deleted-account cleanup removes the links and share tokens of uids missing from app Auth', async () => {
+    const db = createFakeDb({
+        users: { 'messengerbot:탈퇴한사람': { records: { '1': { timestamp: daysAgo(1) } } } },
+        user_mappings: {
+            'messengerbot:탈퇴한사람': { googleUid: 'gone-1', googleEmail: 'gone@example.com' },
+            '탈퇴한사람': { googleUid: 'gone-1' },
+            'messengerbot:남은사람': { googleUid: 'kept-1' },
+            'messengerbot:uid없는옛연결': { googleEmail: 'old@example.com' }
+        },
+        chatbot_connect_tokens: { connectToken: { expiresAt: new Date(NOW + DAY_MS).toISOString() } },
+        haebit_share_tokens: {
+            goneToken: { googleUid: 'gone-1', recordDate: '2026-01-01' },
+            tokenOnlyGone: { googleUid: 'gone-2', recordDate: '2026-01-01' },
+            keptToken: { googleUid: 'kept-1', recordDate: '2026-01-01' }
+        }
+    });
+    const getUsers = createFakeGetUsers(['kept-1']);
+
+    const summary = await purgeDeletedAccountLinks(db, { getUsers });
+
+    assert.deepEqual([...db.removed].sort(), [
+        'haebit_share_tokens/goneToken',
+        'haebit_share_tokens/tokenOnlyGone',
+        'user_mappings/messengerbot:탈퇴한사람',
+        'user_mappings/탈퇴한사람'
+    ]);
+    assert.deepEqual(summary, { queried: 3, notFound: 2, deletedMappings: 2, deletedShareTokens: 2, stopped: false });
+    // 같은 uid 는 한 번만 묻는다.
+    assert.equal(getUsers.calls.length, 1);
+    assert.deepEqual(getUsers.calls[0].map(({ uid }) => uid).sort(), ['gone-1', 'gone-2', 'kept-1']);
+    // 남은 회원, uid 없는 옛 연결, 채팅 기록, 연결 토큰은 그대로다.
+    assert.ok(db.state.user_mappings['messengerbot:남은사람']);
+    assert.ok(db.state.user_mappings['messengerbot:uid없는옛연결']);
+    assert.ok(db.state.haebit_share_tokens.keptToken);
+    assert.ok(db.state.users['messengerbot:탈퇴한사람']);
+    assert.ok(db.state.chatbot_connect_tokens.connectToken);
+});
+
+test('deleted-account cleanup deletes nothing when an Auth lookup fails', async () => {
+    // 두 번째 묶음에서 실패한다. 첫 묶음에서 찾은 없는 uid 도 지우지 않는다.
+    const uids = uidList('kept', 150);
+    const db = createFakeDb({
+        user_mappings: { ...mappingsFor(uids), 'messengerbot:탈퇴한사람': { googleUid: 'gone-1' } },
+        haebit_share_tokens: { goneToken: { googleUid: 'gone-1' } }
+    });
+    const getUsers = createFakeGetUsers(uids, { failOnCall: 2 });
+
+    await assert.rejects(purgeDeletedAccountLinks(db, { getUsers }), /auth unavailable/);
+
+    assert.equal(getUsers.calls.length, 2);
+    assert.deepEqual(db.removed, []);
+});
+
+test('deleted-account cleanup stops when too many accounts look deleted', async () => {
+    // 4건(3건 초과)이고 10명 중 40%(20% 초과): 자격 증명이 다른 프로젝트를 가리키는 경우 등.
+    const kept = uidList('kept', 6);
+    const gone = uidList('gone', 4);
+    const db = createFakeDb({
+        user_mappings: mappingsFor([...kept, ...gone]),
+        haebit_share_tokens: { goneToken: { googleUid: 'gone-0' } }
+    });
+
+    const summary = await purgeDeletedAccountLinks(db, { getUsers: createFakeGetUsers(kept) });
+
+    assert.deepEqual(db.removed, []);
+    assert.deepEqual(summary, { queried: 10, notFound: 4, deletedMappings: 0, deletedShareTokens: 0, stopped: true });
+});
+
+test('deleted-account cleanup guard needs both more than 3 and more than 20 percent', async () => {
+    // 3건뿐이면 비율이 커도 지운다.
+    const fewGone = uidList('gone', 3);
+    const fewDb = createFakeDb({ user_mappings: mappingsFor(fewGone) });
+    const fewSummary = await purgeDeletedAccountLinks(fewDb, { getUsers: createFakeGetUsers([]) });
+    assert.equal(fewSummary.stopped, false);
+    assert.equal(fewSummary.deletedMappings, 3);
+
+    // 4건이어도 25명 중 16%면 지운다.
+    const kept = uidList('kept', 21);
+    const gone = uidList('gone', 4);
+    const lowRatioDb = createFakeDb({ user_mappings: mappingsFor([...kept, ...gone]) });
+    const lowRatioSummary = await purgeDeletedAccountLinks(lowRatioDb, { getUsers: createFakeGetUsers(kept) });
+    assert.equal(lowRatioSummary.stopped, false);
+    assert.equal(lowRatioSummary.deletedMappings, 4);
+    assert.deepEqual([...lowRatioDb.removed].sort(), gone.map((uid) => `user_mappings/messengerbot:${uid}`).sort());
+});
+
+test('deleted-account cleanup asks app Auth at most 100 uids at a time', async () => {
+    const uids = uidList('kept', 250);
+    const db = createFakeDb({ user_mappings: mappingsFor(uids) });
+    const getUsers = createFakeGetUsers(uids);
+
+    const summary = await purgeDeletedAccountLinks(db, { getUsers });
+
+    assert.deepEqual(getUsers.calls.map((batch) => batch.length), [100, 100, 50]);
+    assert.ok(getUsers.calls.flat().every((identifier) => Object.keys(identifier).join() === 'uid'));
+    assert.deepEqual(getUsers.calls.flat().map(({ uid }) => uid).sort(), [...uids].sort());
+    assert.equal(summary.queried, 250);
+    assert.deepEqual(db.removed, []);
+});
+
+test('deleted-account cleanup neither asks about nor deletes entries without a valid uid', async () => {
+    // 앱 Auth 가 받지 않는 uid(빈 값, 문자열 아님, 128자 초과) 하나 때문에 조회 전체가 실패하면 안 된다.
+    const db = createFakeDb({
+        user_mappings: {
+            emptyUid: { googleUid: '' },
+            numberUid: { googleUid: 123 },
+            longUid: { googleUid: 'x'.repeat(129) },
+            notAnObject: 'legacy-value'
+        },
+        haebit_share_tokens: { noUid: { recordDate: '2026-01-01' } }
+    });
+    const getUsers = createFakeGetUsers([]);
+
+    const summary = await purgeDeletedAccountLinks(db, { getUsers });
+
+    assert.equal(getUsers.calls.length, 0);
+    assert.equal(summary.queried, 0);
+    assert.deepEqual(db.removed, []);
+});
+
+test('retention runner skips the deleted-account step when the app Firebase is not configured', async () => {
+    for (const options of [{}, { getAppAuth: () => null }]) {
+        const db = createFakeDb({
+            users: { 'messengerbot:오래된사람': { records: { '1': { timestamp: daysAgo(45) } } } },
+            user_mappings: { 'messengerbot:탈퇴한사람': { googleUid: 'gone-1' } },
+            haebit_share_tokens: { goneToken: { googleUid: 'gone-1' } }
+        });
+
+        const { result, lines } = await captureConsole(() => createRetentionRunner(db, options)());
+
+        // 연결하지 않은 기록 정리는 그대로 돈다.
+        assert.equal(result.deletedUsers, 1);
+        assert.deepEqual(db.removed, ['users/messengerbot:오래된사람']);
+        assert.ok(lines.some((line) => line.includes('not configured')));
+    }
+});
+
+test('retention runner runs both steps and logs counts only', async () => {
+    const db = createFakeDb({
+        users: { 'messengerbot:오래된사람': { records: { '1': { timestamp: daysAgo(45) } } } },
+        user_mappings: {
+            'messengerbot:탈퇴한사람': { googleUid: 'gone-uid-1', googleEmail: 'gone@example.com' },
+            'messengerbot:남은사람': { googleUid: 'kept-uid-1' }
+        },
+        haebit_share_tokens: { goneShareToken: { googleUid: 'gone-uid-1' } }
+    });
+    const appAuth = { getUsers: createFakeGetUsers(['kept-uid-1']) };
+
+    const { result, lines } = await captureConsole(() => createRetentionRunner(db, { getAppAuth: () => appAuth })());
+
+    assert.equal(result.deletedUsers, 1);
+    assert.deepEqual([...db.removed].sort(), [
+        'haebit_share_tokens/goneShareToken',
+        'user_mappings/messengerbot:탈퇴한사람',
+        'users/messengerbot:오래된사람'
+    ]);
+    const logText = lines.join('\n');
+    assert.match(logText, /removed 1 chat links and 1 share tokens/);
+    for (const secret of ['gone-uid-1', 'kept-uid-1', 'gone@example.com', '탈퇴한사람', '남은사람', 'goneShareToken']) {
+        assert.ok(!logText.includes(secret), `log must not contain ${secret}`);
+    }
+});
+
+test('retention runner survives an Auth failure and a stopped guard without deleting links', async () => {
+    const kept = uidList('kept', 6);
+    const gone = uidList('gone', 4);
+
+    const failingDb = createFakeDb({ user_mappings: mappingsFor(['gone-0']) });
+    const failingAuth = { getUsers: createFakeGetUsers([], { failOnCall: 1 }) };
+    const failed = await captureConsole(() => createRetentionRunner(failingDb, { getAppAuth: () => failingAuth })());
+    assert.deepEqual(failed.result, { scanned: 0, deletedUsers: 0, deletedTokens: 0 });
+    assert.deepEqual(failingDb.removed, []);
+    assert.ok(failed.lines.some((line) => line.includes('cleanup failed')));
+
+    const guardedDb = createFakeDb({ user_mappings: mappingsFor([...kept, ...gone]) });
+    const guardedAuth = { getUsers: createFakeGetUsers(kept) };
+    const guarded = await captureConsole(() => createRetentionRunner(guardedDb, { getAppAuth: () => guardedAuth })());
+    assert.deepEqual(guardedDb.removed, []);
+    assert.ok(guarded.lines.some((line) => line.includes('4 of 10')));
+    assert.ok(!guarded.lines.join('\n').includes('gone-0'));
 });

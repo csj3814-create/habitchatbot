@@ -36,6 +36,12 @@ function getHabitsSchoolApp() {
     }
 }
 
+// 앱 프로젝트의 Firebase Auth(탈퇴 회원 정리에 쓴다). 앱 Firebase 설정이 없으면 null.
+function getAppAuth() {
+    const appInstance = getHabitsSchoolApp();
+    return appInstance ? appInstance.auth() : null;
+}
+
 async function verifyAppUserIdToken(idToken) {
     const normalizedToken = String(idToken || '').trim();
     if (!normalizedToken) {
@@ -1416,6 +1422,7 @@ async function getHaebitVideoPayload(token) {
 
 module.exports = {
     initAppFirebase,
+    getAppAuth,
     getGalleryByDate,
     getUserRecords,
     getUserRecordByDate,

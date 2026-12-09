@@ -15,7 +15,7 @@ const { createRetentionRunner } = require('./modules/retention');
 const { createKakaoRouter } = require('./routes/kakao');
 const { createMessengerbotRouter } = require('./routes/messengerbot');
 const { createPublicShareRouter } = require('./routes/publicShare');
-const { initAppFirebase } = require('./modules/appFirebase');
+const { initAppFirebase, getAppAuth } = require('./modules/appFirebase');
 const {
     getChatbotConnectToken,
     completeChatbotConnect
@@ -199,7 +199,7 @@ app.use('/api/chat', createKakaoRouter({ db, getChatSession, checkAndLogHabits, 
 app.use('/api/messengerbot', createMessengerbotRouter({ getChatSession, videoMatcher }));
 
 if (config.RETENTION_PURGE_ENABLED) {
-    const runRetention = createRetentionRunner(db, { retentionDays: config.RETENTION_DAYS });
+    const runRetention = createRetentionRunner(db, { retentionDays: config.RETENTION_DAYS, getAppAuth });
 
     // Give the process a moment to finish booting before the first sweep.
     setTimeout(runRetention, 60 * 1000).unref?.();
