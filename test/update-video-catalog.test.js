@@ -102,3 +102,14 @@ test('a playlist that comes back empty is kept and says so', async () => {
     assert.equal(results[0].action, 'kept');
     assert.match(results[0].message, /got 0 videos, had 10.*Not overwriting/);
 });
+
+test('any kept playlist exits with STALE_EXIT_CODE, replaced or merged with 0', () => {
+    const results = (...actions) => actions.map((action) => ({ kind: 'shorts', action, message: '' }));
+
+    // update-video-catalog.yml checks for exit 2.
+    assert.equal(script.STALE_EXIT_CODE, 2);
+    assert.equal(script.exitCodeFor(results('replaced', 'merged')), 0);
+    assert.equal(script.exitCodeFor(results('replaced', 'kept')), script.STALE_EXIT_CODE);
+    assert.equal(script.exitCodeFor(results('kept', 'merged')), script.STALE_EXIT_CODE);
+    assert.equal(script.exitCodeFor(results('kept')), script.STALE_EXIT_CODE);
+});

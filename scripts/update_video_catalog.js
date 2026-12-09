@@ -118,6 +118,9 @@ function decidePlaylist(fetched, existing) {
     // the older ones it no longer shows. With no id in common there may be a
     // gap in between, or this is a consent wall / half-rendered page: never
     // shrink the list on that, keep it as it was.
+    // A merge cannot tell a short removed from the playlist from an older one
+    // the page no longer shows, so a removed short stays in the catalog until
+    // it is removed by hand.
     const fetchedIds = new Set(fetched.map((video) => video.id));
     if (!existing.some((video) => fetchedIds.has(video.id))) {
         return { videos: existing, action: 'kept' };
@@ -168,6 +171,11 @@ async function buildCatalog(existing, { fetchVideos = fetchPlaylist, playlists =
     return { catalog, results };
 }
 
+/** STALE_EXIT_CODE when any playlist was kept as it was, otherwise 0. */
+function exitCodeFor(results) {
+    return results.some((result) => result.action === 'kept') ? STALE_EXIT_CODE : 0;
+}
+
 async function main() {
     const existing = loadExisting();
     const { catalog, results } = await buildCatalog(existing);
@@ -181,9 +189,10 @@ async function main() {
     fs.writeFileSync(OUTPUT_PATH, `${JSON.stringify(catalog, null, 1)}\n`);
     console.log(`Wrote ${catalog.length} videos (${added.length} new) to ${OUTPUT_PATH}`);
 
-    if (results.some((result) => result.action === 'kept')) {
-        console.warn(`A playlist was kept as it was (exit ${STALE_EXIT_CODE}).`);
-        process.exitCode = STALE_EXIT_CODE;
+    const exitCode = exitCodeFor(results);
+    if (exitCode !== 0) {
+        console.warn(`A playlist was kept as it was (exit ${exitCode}).`);
+        process.exitCode = exitCode;
     }
 }
 
@@ -194,4 +203,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { PLAYLISTS, STALE_EXIT_CODE, buildCatalog, decidePlaylist };
+module.exports = { PLAYLISTS, STALE_EXIT_CODE, buildCatalog, decidePlaylist, exitCodeFor };
