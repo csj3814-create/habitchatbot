@@ -22,8 +22,10 @@ const LIMIT_MESSAGE = {
 
 function isKeyedMessengerbotRequest(req) {
     // app.use('/api/', ...) 아래에서 baseUrl 은 '/api', path 는 '/messengerbot' 이다.
-    // 대소문자나 끝 슬래시가 다른 주소는 빼 주지 않는다(폰은 정확한 주소만 쓴다).
-    return `${req.baseUrl}${req.path}` === MESSENGERBOT_PATH && hasValidApiKey(req);
+    // Express 는 대소문자와 끝 슬래시가 다른 주소('/api/MessengerBot/')도 같은 라우터로 보내므로 여기서도 맞춰 비교한다.
+    // 안 그러면 키를 가진 사람이 그런 주소로 IP마다 IP 한도를 더 받아 전체 상한을 넘길 수 있다.
+    const path = `${req.baseUrl}${req.path}`.toLowerCase().replace(/\/+$/, '');
+    return path === MESSENGERBOT_PATH && hasValidApiKey(req);
 }
 
 // app.use 에 그대로 넘기는 미들웨어 배열을 돌려준다. 두 제한은 서로 다른 요청만 세므로 한 요청을 두 번 세지 않는다.

@@ -28,9 +28,13 @@ function useMessengerKey(t, value) {
 // post() 는 상태 코드만, post.json() 은 상태 코드와 본문을 돌려준다.
 async function startApp(t, limits = { max: 30 }) {
     const app = express();
+    app.set('trust proxy', 1);
     app.use(express.json());
     app.use('/api/', createApiLimiter(limits));
-    app.post('/api/messengerbot', (req, res) => res.json({ reply: 'OK' }));
+    // index.js 처럼 라우터를 붙인다. 그래서 대소문자·끝 슬래시가 다른 주소도 여기까지 온다.
+    const messengerbot = express.Router();
+    messengerbot.post('/', (req, res) => res.json({ reply: 'OK' }));
+    app.use('/api/messengerbot', messengerbot);
     app.post('/api/chat', (req, res) => res.json({ ok: true }));
 
     const server = http.createServer(app);
@@ -117,6 +121,31 @@ test('keyed phone requests share one overall cap whatever sender they name', asy
     const ipOver = await post.json('/api/chat', { 'x-api-key': KEY });
     assert.equal(ipOver.status, 429);
     assert.deepEqual(ipOver.body, KAKAO_LIMIT_BODY);
+});
+
+test('keyed requests to case or trailing-slash variants of the path count in the same overall cap', async (t) => {
+    useMessengerKey(t, KEY);
+    const post = await startApp(t, { max: 3, keyedMax: 5 });
+    const variants = ['/api/messengerbot/', '/api/MessengerBot', '/API/MESSENGERBOT/', '/api/messengerbot//'];
+
+    // Express 는 이 주소들도 같은 라우터로 보낸다. IP 한도(3)를 넘겨도 통과하니 IP 제한이 아니라 상한에서 센다.
+    assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }, '회원1'), 200);
+    for (const [i, pathname] of variants.entries()) {
+        assert.equal(await post(pathname, { 'x-api-key': KEY }, `회원${i + 2}`), 200, pathname);
+    }
+
+    // 상한(5)을 다 쓴 뒤에는 정확한 주소든 다른 주소든 IP를 바꿔도 모두 막힌다.
+    for (const [i, pathname] of ['/api/messengerbot', ...variants].entries()) {
+        const over = await post.json(pathname, { 'x-api-key': KEY, 'x-forwarded-for': `203.0.113.${i + 1}` }, `회원${i + 6}`);
+        assert.equal(over.status, 429, pathname);
+        assert.deepEqual(over.body, KAKAO_LIMIT_BODY);
+    }
+
+    // 키 없는 요청의 IP 한도는 그대로 남아 있다.
+    for (let i = 1; i <= 3; i += 1) {
+        assert.equal(await post('/api/MessengerBot/'), 200, `unkeyed request ${i}`);
+    }
+    assert.equal(await post('/api/MessengerBot/'), 429);
 });
 
 test('the default overall cap leaves room for every member of the ~270-person room in one minute', async (t) => {
