@@ -1386,7 +1386,7 @@ function buildHaebitVideoPayloadFromRecords(googleUid, records, userProfile) {
     };
 }
 
-async function createHaebitShareToken({ googleUid, record, kakaoUserKey = '' }) {
+async function createHaebitShareToken({ googleUid, record }) {
     const normalizedUid = trimText(googleUid);
     const recordDate = trimText(record?.date);
 
@@ -1399,7 +1399,6 @@ async function createHaebitShareToken({ googleUid, record, kakaoUserKey = '' }) 
         googleUid: normalizedUid,
         recordId: trimText(record?.id) || `${normalizedUid}_${recordDate}`,
         recordDate,
-        kakaoUserKey: trimText(kakaoUserKey),
         createdAt: new Date(now).toISOString(),
         lastAccessedAt: null
     };
@@ -1441,7 +1440,6 @@ async function getHaebitShareToken(token) {
         googleUid: data.googleUid,
         recordId: data.recordId || '',
         recordDate: data.recordDate,
-        kakaoUserKey: data.kakaoUserKey || '',
         createdAt: data.createdAt || null
     };
 }

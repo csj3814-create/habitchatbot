@@ -641,10 +641,9 @@ test('handleHaebit returns a persistent public gallery link', async () => {
                     assert.equal(googleUid, 'app-user-1');
                     return record;
                 },
-                createHaebitShareToken: async ({ googleUid, record: tokenRecord, kakaoUserKey }) => {
-                    assert.equal(googleUid, 'app-user-1');
-                    assert.equal(tokenRecord, record);
-                    assert.equal(kakaoUserKey, 'kakao-1');
+                createHaebitShareToken: async (input) => {
+                    // 대화명(userId)은 링크에 저장하지 않는다.
+                    assert.deepEqual(input, { googleUid: 'app-user-1', record });
                     return 'abc123XY';
                 }
             }

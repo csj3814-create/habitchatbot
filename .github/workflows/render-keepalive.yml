@@ -51,8 +51,7 @@ jobs:
         if: steps.window.outputs.in_sleep != 'true'
         shell: bash
         run: |
-          # 잠든 서버가 깨는 데 27초까지 걸렸다.
-          curl -fsS --max-time 90 --retry 2 --retry-delay 5 \
+          curl -fsS --max-time 30 --retry 2 --retry-delay 5 \
             -A "github-actions-render-keepalive" \
             "$RENDER_PING_URL" \
             -o /dev/null \

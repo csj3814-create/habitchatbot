@@ -50,12 +50,9 @@ async function findShareableRecord(user) {
     return { displayName, googleUid: mapping.googleUid, record };
 }
 
-function createShareToken(user, found) {
-    return createHaebitShareToken({
-        googleUid: found.googleUid,
-        record: found.record,
-        kakaoUserKey: user?.userId || ''
-    });
+// 대화명은 넣지 않는다. 쓰는 곳이 없고, 연결을 해제해도 링크에 남는다.
+function createShareToken(found) {
+    return createHaebitShareToken({ googleUid: found.googleUid, record: found.record });
 }
 
 async function createHaebitShare(user) {
@@ -64,7 +61,7 @@ async function createHaebitShare(user) {
         return found;
     }
 
-    return { displayName: found.displayName, token: await createShareToken(user, found) };
+    return { displayName: found.displayName, token: await createShareToken(found) };
 }
 
 /**
@@ -72,13 +69,13 @@ async function createHaebitShare(user) {
  * 완성된 영상은 링크가 내주기 전과 같은 확인(getServableHaebitVideo: 숨김·보관·내용 변화)을 먼저 거친다.
  * 통과하지 못하면 작업이 지워지므로, 같은 링크로 지금 내용을 다시 만든다.
  */
-async function prepareHaebitVideo(user, found, ownerKey) {
+async function prepareHaebitVideo(found, ownerKey) {
     let token = findHaebitVideoJobShareCode(ownerKey);
     if (token && getHaebitVideoJobStatus(token).status === 'ready') {
         await getServableHaebitVideo(token, getHaebitVideoPayload);
     }
     if (!token) {
-        token = await createShareToken(user, found);
+        token = await createShareToken(found);
     }
 
     let jobStatus = getHaebitVideoJobStatus(token);
@@ -119,7 +116,7 @@ async function handleHaebitVideo(user) {
     const ownerKey = `${found.googleUid}|${found.record.date}`;
     let starting = startingVideoJobs.get(ownerKey);
     if (!starting) {
-        starting = prepareHaebitVideo(user, found, ownerKey)
+        starting = prepareHaebitVideo(found, ownerKey)
             .finally(() => startingVideoJobs.delete(ownerKey));
         startingVideoJobs.set(ownerKey, starting);
     }
