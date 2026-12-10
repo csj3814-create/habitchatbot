@@ -805,6 +805,38 @@ async function getLatestMiningRate(now = Date.now()) {
     }
 }
 
+// 앱은 100일 이상이 3명이 안 되면 한 달 이상으로 내리고, 그마저 없으면 한두 명이어도 적는다. 방에는 3명부터 싣는다.
+const STREAK_TIER_MIN_PEOPLE = 3;
+
+/**
+ * 지금 연속 기록을 잇고 있는 사람 수. 앱 서버가 매시간 세어 둔 값이다(habitschool functions/runtime.js
+ * computeCommunityStats, functions/community-stats.js pickStreakTier). 같은 문서에 회원 이름이 있어
+ * (bestStreakName, ranked 등) 쓸 칸만 읽는다.
+ * 오늘(KST) 센 값이 아니면 쓰지 않는다. 매달 1일도 쓰지 않는다: 앱이 그달 기록이 있는 회원만 세므로 아직
+ * 기록하지 않은 회원의 긴 연속이 빠진다. 못 읽으면 null 이고, 부르는 쪽은 줄만 뺀다.
+ * @returns {Promise<{label: string, count: number}|null>}
+ */
+async function getStreakTier(dateStr) {
+    if (String(dateStr).endsWith('-01')) return null;
+    const db = initAppFirebase();
+    if (!db) return null;
+
+    try {
+        const [snapshot] = await db.getAll(db.doc('meta/communityStats'), { fieldMask: ['streakTier', 'updatedAt'] });
+        const { streakTier, updatedAt } = (snapshot.exists && snapshot.data()) || {};
+        const updatedMs = toEpochMs(updatedAt);
+        if (Number.isNaN(updatedMs)
+            || new Date(updatedMs).toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }) !== dateStr) return null;
+
+        const label = typeof streakTier?.label === 'string' ? streakTier.label.trim() : '';
+        const count = Number(streakTier?.count);
+        return label && Number.isInteger(count) && count >= STREAK_TIER_MIN_PEOPLE ? { label, count } : null;
+    } catch (error) {
+        console.warn('[AppFirebase] Could not load the streak tier:', error.message);
+        return null;
+    }
+}
+
 async function getGalleryByDate(dateStr) {
     const db = initAppFirebase();
     if (!db) return [];
@@ -1424,6 +1456,7 @@ module.exports = {
     initAppFirebase,
     getAppAuth,
     getGalleryByDate,
+    getStreakTier,
     getUserRecords,
     getUserRecordByDate,
     getUserProfile,

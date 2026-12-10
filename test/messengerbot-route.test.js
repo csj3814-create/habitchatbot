@@ -605,6 +605,27 @@ test('messengerbot coach context counts watch sleep and a gratitude journal writ
     assert.match(prompt, /마음: 수면, 감사/);
 });
 
+test('messengerbot coach context says only that a hidden diet was recorded', async () => {
+    const records = [{
+        date: '2026-12-03',
+        diet: { breakfastUrl: 'https://example.com/b.jpg', lunchUrl: 'https://example.com/l.jpg' },
+        dietAnalysis: {
+            breakfast: { version: 2, mealType: 'meal', checks: { vegetables: false, protein: true, ultraprocessed: true, carbs: true, sodium: true } }
+        },
+        awardedPoints: { dietPoints: 20 }
+    }];
+    const lastRecord = (prompt) => prompt.split('마지막 기록일: 2026-12-03\n')[1].split('\n')[0];
+
+    assert.equal(lastRecord(await promptFor(records)), '식단: 사진 2장, 등급 A, 아쉬운 점: 채소');
+    for (const getUserProfile of [
+        async () => ({ settings: { shareSettings: { hideDiet: true } } }),
+        async () => { throw new Error('UNAVAILABLE'); },
+        async () => null
+    ]) {
+        assert.equal(lastRecord(await promptFor(records, { getUserProfile })), '식단: 기록 있음');
+    }
+});
+
 test('messengerbot coach context counts the last 3 calendar days, not the last 3 records', async () => {
     const lunch = { diet: { lunchUrl: 'https://example.com/l.jpg' }, awardedPoints: { diet: true } };
 
@@ -684,7 +705,7 @@ test('messengerbot coach context skips the document saved by opening the app and
     }
 });
 
-test('messengerbot hands !운동 and !마음 the group-room privacy rule', async () => {
+test('messengerbot hands !식단, !운동 and !마음 the group-room privacy rule', async () => {
     let dietOptions = null;
     let options = null;
     let mindOptions = null;
@@ -720,7 +741,7 @@ test('messengerbot hands !운동 and !마음 the group-room privacy rule', async
 
     const diet = await postJsonToRouter(router, { room: 'open-chat', msg: '!식단', sender: '김해빛' });
     assert.equal(diet.json.reply, 'DIET');
-    assert.deepEqual(dietOptions, { coachingTimeoutMs: 40000 });
+    assert.deepEqual(dietOptions, { sharedRoom: true, coachingTimeoutMs: 40000 });
 });
 
 test('messengerbot answers 200 with an apology when something fails, so the phone still posts it', async () => {

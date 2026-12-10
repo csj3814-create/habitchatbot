@@ -62,7 +62,11 @@ async function getAiCoaching(getChatSession, sessionKey, prompt, timeoutMs = DEF
     }
 }
 
-async function handleDiet(user, getChatSession = null, { todayStr = getKstDateStr(), coachingTimeoutMs } = {}) {
+async function handleDiet(
+    user,
+    getChatSession = null,
+    { todayStr = getKstDateStr(), sharedRoom = false, coachingTimeoutMs } = {}
+) {
     const displayName = getDisplayName(user);
     const mapping = await getMapping(user);
     if (!mapping) return notRegistered(user);
@@ -83,15 +87,29 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
     // 마지막 기록은 식단으로 인정된 날이다(!운동·!마음 과 같다). 지난 날짜로 올려 포인트 맵이 없는 날을 보이면
     // 7일 막대는 0인데 마지막 기록만 그날로 나온다.
     const latest = [...records].reverse().find(hasDiet);
-    const day = latest ? summarizeDayDiet(latest) : null;
+
+    // 단톡방에서는 회원이 식단을 숨겼으면(유효 hideDiet) 사진 수와 등급을 빼고 기록했다는 것만 보인다.
+    // 회원 설정은 보일 날이 있을 때만 읽고, 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
+    let profile = null;
+    if (sharedRoom && latest) {
+        profile = await getUserProfile(mapping.googleUid).catch((error) => {
+            console.warn('[CategoryHabits] Could not load the share settings:', error.message);
+            return null;
+        });
+    }
+    const hidesDiet = (record) => sharedRoom && hidesInSharedRoom(record, profile, 'hideDiet');
+
+    const day = latest && !hidesDiet(latest) ? summarizeDayDiet(latest) : null;
     // 7일 평균도 인정된 날의 식사만 센다. 지난 날짜로 올린 날의 등급이 0/7 막대 아래 평균으로 나오지 않게 한다.
-    const week = summarizePeriodDiet(recent.filter(hasDiet));
+    const week = summarizePeriodDiet(recent.filter((record) => hasDiet(record) && !hidesDiet(record)));
 
     let msg = `${displayName}님의 식단 현황\n────────\n`;
     msg += `기록: ${recentBar(recent, dietDays)}\n`;
     if (latest) {
-        const photos = countDietPhotos(latest);
         msg += `마지막 기록: ${latest.date}\n`;
+    }
+    if (latest && !hidesDiet(latest)) {
+        const photos = countDietPhotos(latest);
         msg += `식사 사진: ${photos > 0 ? `${photos}장` : '없음'}\n`;
     }
     // 앱 식단 분석의 등급(체크 5개, S~F). 분석하지 않은 사진만 있으면 등급 줄을 내지 않는다.
@@ -105,6 +123,7 @@ async function handleDiet(user, getChatSession = null, { todayStr = getKstDateSt
 
     if (getChatSession) {
         const lines = records.filter(hasDiet).map(record => {
+            if (hidesDiet(record)) return `${record.date}: 기록 있음`;
             const parts = [`사진 ${countDietPhotos(record)}장`];
             const summary = summarizeDayDiet(record);
             if (summary) {

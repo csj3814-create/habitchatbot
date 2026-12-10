@@ -7,6 +7,7 @@
  *    앱 갤러리가 싣지 않는 날짜에 쓴 글도 인용하지 않는다(isGratitudeQuotableOn).
  *  - 잔 시간은 회원이 마음을 공개한 경우에만 보인다.
  *  - 워치 운동 시간·거리와 걸음 수는 회원이 운동을 공개한 경우에만 보인다.
+ *  - 식사 사진 수와 식단 등급은 회원이 식단을 공개한 경우에만 보인다.
  */
 
 const {
@@ -165,7 +166,9 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     msg += `──────────\n`;
     msg += `마지막 기록: ${latest.date}\n`;
 
-    if (dietPhotos > 0 || dietDay) {
+    if ((dietPhotos > 0 || dietDay) && sharedRoom && hidesInSharedRoom(latest, profile, 'hideDiet')) {
+        msg += '식단: 기록 있음\n';
+    } else if (dietPhotos > 0 || dietDay) {
         const dietParts = [];
         if (dietPhotos > 0) dietParts.push(`사진 ${dietPhotos}장`);
         if (dietDay) dietParts.push(`등급 ${dietDay.grade}`);

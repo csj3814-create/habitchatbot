@@ -1395,7 +1395,8 @@ test('handleToday gives a tappable app address on empty and ordinary days and ke
         path.join(__dirname, '..', 'commands', 'today.js'),
         {
             '../modules/appFirebase': {
-                getGalleryByDate: async () => logs
+                getGalleryByDate: async () => logs,
+                getStreakTier: async () => null
             },
             '../modules/statsHelpers': {
                 hasDiet: () => true,

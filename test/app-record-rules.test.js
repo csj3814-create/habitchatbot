@@ -442,6 +442,55 @@ test('in the group room the sleep hours stay hidden when the member hides mind o
     );
 });
 
+// 식단 사진 2장, 채소·단백질을 못 지킨 하루.
+const MEAL_DAY = {
+    date: '2026-12-03',
+    diet: { breakfastUrl: 'https://example.com/b.jpg', lunchUrl: 'https://example.com/l.jpg' },
+    dietAnalysis: {
+        breakfast: { version: 2, mealType: 'meal', checks: { vegetables: false, protein: false, ultraprocessed: true, carbs: true, sodium: true } }
+    },
+    awardedPoints: { dietPoints: 20 }
+};
+const HIDES_DIET = { settings: { shareSettings: { hideDiet: true } } };
+const DIET_DETAILS = /\d장|등급|평균|아쉬운 점|채소|단백질/;
+
+test('in the group room the photo count and grade stay hidden when the member hides diet or the setting is unknown', async () => {
+    const member = { displayName: '김해빛' };
+    const room = { todayStr: '2026-12-03', sharedRoom: true };
+
+    for (const [label, records, getUserProfile] of [
+        ['account hideDiet', [MEAL_DAY], async () => HIDES_DIET],
+        ['record hideDiet only', [{ ...MEAL_DAY, shareSettings: { hideDiet: true } }], async () => ({})],
+        ['profile read failure', [MEAL_DAY], async () => { throw new Error('UNAVAILABLE'); }],
+        ['no member document', [MEAL_DAY], async () => null]
+    ]) {
+        const { prompts, getChatSession } = recordingCoach();
+        const diet = await loadCategoryHabits(records, { getUserProfile }).handleDiet(member, getChatSession, room);
+        // 기록했다는 것과 날 수는 남는다. !운동·!마음 과 같다.
+        assert.match(diet, /1\/7일\n마지막 기록: 2026-12-03\n/, label);
+        assert.match(prompts[0], /2026-12-03: 기록 있음\n/, label);
+        assert.doesNotMatch(diet, DIET_DETAILS, label);
+        // 코치에게 등급 기준을 알려 주는 설명 줄은 빼고, 이 회원의 기록 줄만 본다.
+        assert.doesNotMatch(prompts[0].split('\n').filter((line) => line.startsWith('2026-')).join('\n'), DIET_DETAILS, label);
+
+        const habits = await loadMyHabitsWithProfile(getUserProfile, records)(member, room);
+        assert.match(habits, /식단: 기록 있음\n/, label);
+        assert.doesNotMatch(habits, DIET_DETAILS, label);
+    }
+
+    // 식단을 공개한 회원은 방에서도 보이고, 숨긴 회원도 1:1 에서는 본인에게 보인다.
+    for (const [getUserProfile, options] of [
+        [async () => ({}), room],
+        [async () => HIDES_DIET, { todayStr: '2026-12-03' }]
+    ]) {
+        const { prompts, getChatSession } = recordingCoach();
+        const diet = await loadCategoryHabits([MEAL_DAY], { getUserProfile }).handleDiet(member, getChatSession, options);
+        assert.match(diet, /식사 사진: 2장\n식단 등급: B \(1끼\)/);
+        assert.match(prompts[0], /2026-12-03: 사진 2장, 등급 B/);
+        assert.match(await loadMyHabitsWithProfile(getUserProfile, [MEAL_DAY])(member, options), /식단: 사진 2장 · 등급 B/);
+    }
+});
+
 test('!내습관 skips the document saved by opening the app, and hides watch details in the room when asked', async () => {
     const member = { displayName: '김해빛' };
     const records = [WATCH_RUN_DAY, OPENED_APP_TODAY];
@@ -619,9 +668,9 @@ test('a member in the 30-day hold is left out of everything the room sees', asyn
 // 2026-12-03 은 목요일이라 !오늘 아래에 주간·월간 베스트가 붙지 않는다.
 const THURSDAY = new Date('2026-12-03T12:00:00+09:00');
 
-function loadToday(logs) {
+function loadToday(logs, getStreakTier = async () => null) {
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'today.js'), {
-        '../modules/appFirebase': { getGalleryByDate: async () => logs },
+        '../modules/appFirebase': { getGalleryByDate: async () => logs, getStreakTier },
         './bestRecords': { handleBestRecords: async () => '' },
         './youtubeRecommendation': { handleYoutubeRecommendation: async () => null }
     });
@@ -761,4 +810,66 @@ test('if the clinic list cannot be read no ranking goes to the room', async (t) 
 
     await assert.rejects(appFirebase.getWeeklyLeaderboard());
     await assert.rejects(appFirebase.getLeaderboardByDateRange('2026-11-01', '2026-11-10'));
+});
+
+// !오늘 의 연속 인원 줄. 앱 서버가 매시간 meta/communityStats 에 세어 둔 값을 쓴다.
+function createStatsDb(doc, reads = []) {
+    return {
+        doc: (docPath) => docPath,
+        getAll: async (docPath, options) => {
+            reads.push([docPath, options]);
+            if (doc instanceof Error) throw doc;
+            return [{ exists: Boolean(doc), data: () => doc }];
+        }
+    };
+}
+
+test('the streak headcount is read without names and only when it was counted today', async (t) => {
+    process.env.APP_FIREBASE_KEY = '{}';
+    const at = (iso) => ({ toDate: () => new Date(iso) });
+    const tier = (count, updatedAt = at('2026-12-10T12:52:00Z'), label = '100일 이상') =>
+        ({ streakTier: { days: 100, label, count }, updatedAt });
+    const read = async (doc, dateStr = '2026-12-10', reads) => {
+        const { appFirebase, restore } = loadAppFirebaseWithDb(createStatsDb(doc, reads));
+        try {
+            return await appFirebase.getStreakTier(dateStr);
+        } finally {
+            restore();
+        }
+    };
+    t.mock.method(console, 'warn', () => {});
+
+    const reads = [];
+    assert.deepEqual(await read(tier(4), '2026-12-10', reads), { label: '100일 이상', count: 4 });
+    // 같은 문서에 회원 이름이 있다(bestStreakName, ranked). 두 칸만 읽는다.
+    assert.deepEqual(reads, [['meta/communityStats', { fieldMask: ['streakTier', 'updatedAt'] }]]);
+
+    // 방에는 3명부터.
+    assert.deepEqual(await read(tier(3)), { label: '100일 이상', count: 3 });
+    assert.equal(await read(tier(2)), null);
+    // 한국 날짜로 오늘 센 값만. 12-09 23:40 KST 와 12-10 00:10 KST.
+    assert.equal(await read(tier(4, at('2026-12-09T14:40:00Z'))), null);
+    assert.deepEqual(await read(tier(4, at('2026-12-09T15:10:00Z'))), { label: '100일 이상', count: 4 });
+    // 매달 1일에는 앱이 이번 달 기록이 있는 회원만 세어 수가 모자란다.
+    assert.equal(await read(tier(4, at('2026-12-01T03:00:00Z')), '2026-12-01'), null);
+
+    for (const doc of [null, {}, { streakTier: null, updatedAt: at('2026-12-10T12:52:00Z') },
+        tier(4, undefined, ''), tier('many'), { streakTier: { label: '100일 이상', count: 4 } }, new Error('UNAVAILABLE')]) {
+        assert.equal(await read(doc), null);
+    }
+});
+
+test('!오늘 shows the streak headcount under the total and simply leaves it out when unknown', async () => {
+    const logs = autoSavedRoomLogs('2026-12-03');
+    const asked = [];
+    const shown = await loadToday(logs, async (dateStr) => {
+        asked.push(dateStr);
+        return { label: '100일 이상', count: 4 };
+    }).handleToday('김해빛', { now: THURSDAY });
+    assert.deepEqual(asked, ['2026-12-03']);
+    assert.match(shown, /건의 습관 기록! 대단해요!\n🔥 연속 기록 100일 이상 4명\n\n📱/);
+
+    const unknown = await loadToday(logs).handleToday('김해빛', { now: THURSDAY });
+    assert.match(unknown, /건의 습관 기록! 대단해요!\n\n📱/);
+    assert.doesNotMatch(unknown, /연속 기록/);
 });

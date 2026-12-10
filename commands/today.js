@@ -3,7 +3,7 @@
  * 등록 불필요, 누구나 사용 가능
  */
 
-const { getGalleryByDate } = require('../modules/appFirebase');
+const { getGalleryByDate, getStreakTier } = require('../modules/appFirebase');
 const {
     hasDiet,
     hasExercise,
@@ -110,7 +110,11 @@ async function handleToday(sender, options = {}) {
     msg += `📝 감사일기: ${gratitudeCount}건\n`;
     if (meditationCount > 0) msg += `🧘 마음챙김: ${meditationCount}건\n`;
     msg += `━━━━━━━━━━━━━━━\n`;
-    msg += `💪 총 ${totalActivities}건의 습관 기록! 대단해요!\n\n`;
+    msg += `💪 총 ${totalActivities}건의 습관 기록! 대단해요!\n`;
+    // 앱 첫 화면 「커뮤니티 현황」과 같은 문구다.
+    const tier = await getStreakTier(dateStr);
+    if (tier) msg += `🔥 연속 기록 ${tier.label} ${tier.count}명\n`;
+    msg += '\n';
     msg += `📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}`;
 
     return appendAutoSections(msg, dateStr, options);

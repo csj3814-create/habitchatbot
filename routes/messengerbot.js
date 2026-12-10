@@ -306,7 +306,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
             const coaching = { coachingTimeoutMs: GEMINI_TIMEOUT_MS };
 
             if (command === '식단') {
-                return res.json({ reply: await handleDiet(user, getChatSession, coaching) });
+                return res.json({ reply: await handleDiet(user, getChatSession, { ...coaching, sharedRoom: true }) });
             }
 
             if (command === '운동') {
@@ -349,15 +349,17 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                             // 앱 식단 칸은 시간이 아니라 순서(6칸)라 끼니 이름을 넘기지 않는다.
                             // 사진 수와 앱 식단 등급(체크 5개, S~F)을 넘긴다.
                             const diet = describeDayDiet(latest);
-                            if (diet) parts.push(`식단: ${diet}`);
 
-                            // 워치 운동 시간·거리와 걸음 수는 회원이 운동을 숨겼으면 넣지 않는다. 코치 답이 방에
-                            // 그대로 올라간다. 회원 설정은 그런 세부가 있을 때만 읽고, 못 읽으면 숨긴다.
+                            // 식사 사진 수·등급과 워치 운동 시간·거리·걸음 수는 회원이 그 분야를 숨겼으면 넣지 않는다.
+                            // 코치 답이 방에 그대로 올라간다. 회원 설정은 그런 세부가 있을 때만 읽고, 못 읽으면 숨긴다.
+                            let hideDiet = false;
                             let hideExercise = false;
-                            if (hasPrivateExerciseDetails(latest)) {
+                            if (diet || hasPrivateExerciseDetails(latest)) {
                                 const profile = await getUserProfile(mapping.googleUid).catch(() => null);
+                                hideDiet = hidesInSharedRoom(latest, profile, 'hideDiet');
                                 hideExercise = hidesInSharedRoom(latest, profile, 'hideExercise');
                             }
+                            if (diet) parts.push(`식단: ${hideDiet ? '기록 있음' : diet}`);
                             const exercise = describeExercise(latest, { hideDetails: hideExercise })
                                 || (hasExercise(latest) ? NO_EXERCISE_DETAILS : '');
                             if (exercise) parts.push(`운동: ${exercise}`);
