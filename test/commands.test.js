@@ -402,6 +402,44 @@ test('handleAddFriend no longer mentions a global max-friends cap when users are
 
     assert.match(result, /현재 친구 1명/);
     assert.doesNotMatch(result, /\/3/);
+
+    // 이미 이어진 문서에는 쓰지 않는다. 수락한 시각이 남아 있고, 명령을 다시 쳐도 알림이 쌓이지 않는다.
+    assert.deepEqual(db.writes.map((write) => write.path).sort(), ['users/me', 'users/target']);
+});
+
+test('handleAddFriend repairs a friendship that only the two friend lists know, without announcing it', async () => {
+    const handle = (friendshipData, myFriends = ['target']) => {
+        const db = createFakeFriendDb({
+            myUid: 'me',
+            myData: { referralCode: 'ME0001', displayName: '나', friends: myFriends },
+            targetUid: 'target',
+            targetData: { referralCode: 'ABC123', displayName: '상대', friends: ['me'] },
+            friendshipData
+        });
+        const { handleAddFriend } = loadWithMocks(path.join(__dirname, '..', 'commands', 'addFriend.js'), {
+            'firebase-admin': adminMock,
+            '../modules/appFirebase': { initAppFirebase: () => db },
+            '../modules/userMapping': {
+                getMapping: async () => ({ googleUid: 'me' }),
+                getDisplayName: (user) => user.displayName
+            }
+        });
+        return handleAddFriend({ displayName: '보내는 사람' }, 'ABC123').then((reply) => ({ reply, db }));
+    };
+
+    for (const friendshipData of [null, { status: 'pending', pendingForUid: 'target', requesterUid: 'me' }]) {
+        const { reply, db } = await handle(friendshipData);
+        assert.match(reply, /이미 친구예요/);
+        const { data } = findWrite(db.writes, 'friendships/me__target');
+        assert.deepEqual([data.status, data.pendingForUid, data.expiresAt], ['active', null, null]);
+        // 언제 수락했는지는 모르므로 적지 않는다.
+        assert.ok(!('acceptedAt' in data) && !('respondedAt' in data));
+        assert.ok(!db.writes.some((write) => write.path.startsWith('notifications/')));
+    }
+
+    // 문서는 이어져 있는데 내 목록에만 빠져 있어도 '이미 친구예요 / 친구 0명'이라고 하지 않는다.
+    const { reply } = await handle({ status: 'active' }, []);
+    assert.match(reply, /이미 친구예요\.\n현재 친구 1명/);
 });
 
 test('handleAddFriend completes the friendship when both sides requested it', async () => {
@@ -439,6 +477,26 @@ test('handleAddFriend completes the friendship when both sides requested it', as
 
     const friendship = findWrite(db.writes, 'friendships/me__target');
     assert.equal(friendship?.data?.status, 'active');
+    // 앱에서 수락했을 때와 같은 칸(respondFriendRequest). 누가 요청했는지는 앱 푸시가 보므로 바꾸지 않는다.
+    assert.ok(friendship.data.acceptedAt && friendship.data.respondedAt);
+    assert.equal(friendship.data.pendingForUid, null);
+    assert.equal(friendship.data.expiresAt, null);
+    assert.deepEqual(
+        Object.keys(friendship.data).filter((key) => ['requesterUid', 'requesterName', 'requestedAt', 'source', 'activatedAt'].includes(key)),
+        []
+    );
+
+    // 둘 다 앱 알림함에서 상대의 이름으로 본다.
+    const notifications = db.writes.filter((write) => write.path.startsWith('notifications/')).map((write) => write.data);
+    assert.deepEqual(
+        notifications.map(({ postOwnerId, type, fromUserId, fromUserName, friendshipId, source }) =>
+            [postOwnerId, type, fromUserId, fromUserName, friendshipId, source]),
+        [
+            ['target', 'friend_connected', 'me', '나', 'me__target', 'chatbot'],
+            ['me', 'friend_connected', 'target', '상대', 'me__target', 'chatbot']
+        ]
+    );
+    assert.ok(notifications.every((notification) => notification.createdAt));
 
     // The app treats users.friends as a cache of the friendship doc, so both
     // sides must be updated together.
@@ -474,6 +532,12 @@ test('handleAddFriend still waits when only one side has requested', async () =>
     assert.match(result, /!친구 ME0001/);
     assert.equal(findWrite(db.writes, 'friendships/me__target')?.data?.status, 'pending');
     assert.equal(findWrite(db.writes, 'users/me'), undefined, 'a one-sided request must not create a friendship');
+
+    const notifications = db.writes.filter((write) => write.path.startsWith('notifications/')).map((write) => write.data);
+    assert.equal(notifications.length, 1);
+    const { postOwnerId, type, fromUserId, fromUserName, source, expiresAt } = notifications[0];
+    assert.deepEqual([postOwnerId, type, fromUserId, fromUserName, source], ['target', 'friend_request', 'me', '나', 'chatbot']);
+    assert.ok(expiresAt);
 });
 
 test('handleShare asks the user to link their account first', async () => {

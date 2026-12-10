@@ -156,7 +156,11 @@ async function handleAddFriend(user, args) {
             const isMutualFriend = friendshipData.status === 'active'
                 || (myFriends.includes(targetUid) && targetFriends.includes(myUid));
 
-            const activateFriendship = () => {
+            const timestamp = admin.firestore.FieldValue.serverTimestamp();
+
+            // 앱이 수락할 때 남기는 칸과 같다(habitschool functions/runtime.js respondFriendRequest).
+            // 누가 먼저 요청했는지(requesterUid 등)와 source 는 건드리지 않는다.
+            const activateFriendship = (extra = {}) => {
                 tx.set(friendshipRef, {
                     users: [myUid, targetUid].sort(),
                     userNames: {
@@ -164,12 +168,16 @@ async function handleAddFriend(user, args) {
                         [targetUid]: getUserLabel(targetLatestData, targetName)
                     },
                     status: 'active',
-                    activatedAt: admin.firestore.FieldValue.serverTimestamp(),
-                    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                    pendingForUid: null,
+                    expiresAt: null,
+                    updatedAt: timestamp,
+                    ...extra
                 }, { merge: true });
+            };
 
-                // `users.friends` is the app's cache of the friendship doc. Keep
-                // both sides in step so the app does not have to repair it.
+            // `users.friends` is the app's cache of the friendship doc. Keep
+            // both sides in step so the app does not have to repair it.
+            const syncFriendCaches = () => {
                 tx.set(myRef, {
                     friends: admin.firestore.FieldValue.arrayUnion(targetUid)
                 }, { merge: true });
@@ -178,12 +186,27 @@ async function handleAddFriend(user, args) {
                 }, { merge: true });
             };
 
+            // 앱 알림함에 남긴다. source 로 앱 서버가 챗봇이 쓴 알림을 가려 푸시를 보낼 수 있다
+            // (tasks/2026-12-04_해빛스쿨_앱_전달사항.md 3번).
+            const notify = (receiverUid, notification) => {
+                tx.set(db.collection('notifications').doc(), {
+                    postOwnerId: receiverUid,
+                    friendshipId,
+                    createdAt: timestamp,
+                    source: 'chatbot',
+                    ...notification
+                });
+            };
+
             if (isMutualFriend) {
-                activateFriendship();
+                // 이미 이어진 친구 문서는 그대로 둔다(언제 수락했는지가 남아 있다). 양쪽 친구 목록에만 있고
+                // 문서가 이어져 있지 않으면, 앱 서버는 문서를 보고 친구 활동과 챌린지를 열므로 문서를 고친다.
+                if (friendshipData.status !== 'active') activateFriendship();
+                syncFriendCaches();
 
                 return {
                     status: 'already_friends',
-                    friendCount: myFriends.length
+                    friendCount: new Set([...myFriends, targetUid]).size
                 };
             }
 
@@ -193,7 +216,19 @@ async function handleAddFriend(user, args) {
                     // now this member has asked for it too. Each of them had to
                     // type the other's code, so consent is explicit on both
                     // sides and there is nothing left for the app to confirm.
-                    activateFriendship();
+                    activateFriendship({ acceptedAt: timestamp, respondedAt: timestamp });
+                    syncFriendCaches();
+                    // 받는 사람마다 상대의 이름을 적는다.
+                    notify(targetUid, {
+                        type: 'friend_connected',
+                        fromUserId: myUid,
+                        fromUserName: getUserLabel(myData, displayName)
+                    });
+                    notify(myUid, {
+                        type: 'friend_connected',
+                        fromUserId: targetUid,
+                        fromUserName: getUserLabel(targetLatestData, targetName)
+                    });
 
                     return {
                         status: 'mutual_accept',
@@ -218,8 +253,8 @@ async function handleAddFriend(user, args) {
             if (isExpired) {
                 tx.set(friendshipRef, {
                     status: 'expired',
-                    expiredAt: admin.firestore.FieldValue.serverTimestamp(),
-                    updatedAt: admin.firestore.FieldValue.serverTimestamp()
+                    expiredAt: timestamp,
+                    updatedAt: timestamp
                 }, { merge: true });
             }
 
@@ -227,7 +262,6 @@ async function handleAddFriend(user, args) {
                 return { status: 'my_code_missing' };
             }
 
-            const timestamp = admin.firestore.FieldValue.serverTimestamp();
             const expiresAt = admin.firestore.Timestamp.fromDate(expiresAtDate);
 
             tx.set(friendshipRef, {
@@ -247,14 +281,10 @@ async function handleAddFriend(user, args) {
                 source: 'chatbot'
             }, { merge: true });
 
-            const notificationRef = db.collection('notifications').doc();
-            tx.set(notificationRef, {
-                postOwnerId: targetUid,
+            notify(targetUid, {
                 type: 'friend_request',
                 fromUserId: myUid,
                 fromUserName: getUserLabel(myData, displayName),
-                friendshipId,
-                createdAt: timestamp,
                 expiresAt
             });
 
