@@ -52,19 +52,22 @@ const CATEGORY_HIDE_KEYS = { diet: 'hideDiet', exercise: 'hideExercise', mind: '
  * 끝줄(최대 두 줄): 오늘 기록했는지와 다음 보너스, 그리고 지금 받을 보너스나 오늘 더 받을 포인트 하나.
  * 어제 날짜는 다음 날에도 적을 수 있어 「오늘 밤 끊겨요」라고는 하지 않는다.
  */
-function buildTodayLines(profile, records, today, { sharedRoom }) {
+function buildTodayLines(profile, records, today, { sharedRoom, latestWithSettings }) {
     const { done, streak, next, claimable, remaining, todayRecord } = describeTodayStatus(profile, records, today);
     // 앱은 회원이 포인트를 숨기면 갤러리에서 그날 포인트를 뺀다. 남은 포인트는 받은 포인트를 뒤집은 값이라
     // 같이 가리고, 숨긴 분야도 뺀다. 왜 빠졌는지는 쓰지 않는다(다 받은 분야와 똑같이 보이게).
-    const hides = (key) => sharedRoom && hidesInSharedRoom(todayRecord, profile, key);
+    // 오늘 기록이 아직 없거나 자동 저장돼 공개 설정이 없으면, 설정이 있는 가장 최근 기록을 본다.
+    const settingsRecord = todayRecord?.shareSettings ? todayRecord : latestWithSettings;
+    const hides = (key) => sharedRoom && hidesInSharedRoom(settingsRecord, profile, key);
     const lines = [];
 
     if (done) {
         lines.push(`오늘 기록 완료 · 연속 ${streak}일`
             + (next ? ` · ${next.days}일 보너스(${next.points}P)까지 ${next.days - streak}일` : ''));
     } else if (streak > 0) {
-        const bonus = next && next.days === streak + 1 ? `, 보너스 ${next.points}P도 받을 수 있어요.` : '이에요.';
-        lines.push(`오늘은 아직이에요. 하나만 남기면 연속 ${streak + 1}일${bonus}`);
+        // 보너스는 앱에서 눌러야 받고, 단추가 다음 저장 때 생기기도 해서 「받을 수 있어요」라고는 하지 않는다.
+        const bonus = next && next.days === streak + 1 ? `, ${next.days}일 보너스(${next.points}P) 달성이에요.` : '이에요.';
+        lines.push(`오늘은 아직이에요. 식단·운동·마음 중 하나만 남기면 연속 ${streak + 1}일${bonus}`);
     } else {
         lines.push('오늘 기록을 남기면 연속 기록이 다시 시작돼요.');
     }
@@ -77,7 +80,7 @@ function buildTodayLines(profile, records, today, { sharedRoom }) {
     } else if (remaining.length > 0 && !hides('hidePoints')) {
         const open = remaining.filter(({ category }) => !hides(CATEGORY_HIDE_KEYS[category]));
         if (open.length > 0) {
-            lines.push(`오늘 더 받을 수 있는 포인트: ${open.map(({ category, points }) => `${CATEGORY_LABELS[category]} +${points}P`).join(' · ')}`);
+            lines.push(`오늘 ${open.map(({ category, points }) => `${CATEGORY_LABELS[category]} +${points}P`).join(' · ')} 더 받을 수 있어요.`);
         }
     }
 
@@ -236,7 +239,7 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     }
 
     if (profile) {
-        return `${msg}\n${buildTodayLines(profile, records, today, { sharedRoom }).join('\n')}`;
+        return `${msg}\n${buildTodayLines(profile, records, today, { sharedRoom, latestWithSettings }).join('\n')}`;
     }
 
     // 회원 문서가 없으면(30일 보관 등) 빈 문서로 넘겨 0 이 된다. 기록으로 직접 세는 것은 읽기에 실패했을 때뿐이고,

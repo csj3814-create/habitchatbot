@@ -338,6 +338,8 @@ function resolveProfileToday(profile, todayStr = getKstDateStr(), now = new Date
  *
  * - done: 오늘 포인트를 받았는지. 앱 트리거는 기록에 포인트를 먼저 붙이고 몇 초 뒤에 lastLogDate 와
  *   currentStreak 을 고치므로 둘 중 하나만 오늘이어도 완료다. 그 사이에는 연속에 오늘 하루를 더한다.
+ * - streak: 회원 문서의 값과 읽은 기록으로 센 값 중 큰 쪽. 오늘을 먼저 적고 어제를 나중에 적으면 앱은
+ *   currentStreak 을 다시 고치지 않아(functions/runtime.js awardPoints) 회원 문서에는 1로 남는다.
  * - next: 다음에 받을 연속 보너스. 보너스는 평생 한 번이라 이미 받은 것(bonusClaimed)만 건너뛴다.
  *   달성만 하고 안 받은 것(achieved)은 연속이 다시 그 날 수에 닿아야 받을 수 있으므로 건너뛰지 않는다.
  * - claimable: 지금 앱에서 누르면 받는 보너스 목록. 연속 보너스는 연속이 끊기면 서버가 거절하므로
@@ -347,10 +349,11 @@ function resolveProfileToday(profile, todayStr = getKstDateStr(), now = new Date
 function describeTodayStatus(profile, records, today) {
     const todayRecord = (records || []).find((record) => record?.date === today) || null;
     const lastLogDate = String(profile?.lastLogDate || '').trim();
-    const counted = /^\d{4}-\d{2}-\d{2}$/.test(lastLogDate) && lastLogDate >= today;
+    const dated = /^\d{4}-\d{2}-\d{2}$/.test(lastLogDate);
+    const counted = dated && lastLogDate >= today;
     const done = counted || Boolean(todayRecord && isActiveLog(todayRecord));
     const stored = resolveStreak(profile || {}, records, today);
-    const streak = done && !counted ? stored + 1 : stored;
+    const streak = Math.max(done && !counted ? stored + 1 : stored, dated ? calculateStreak(records, today) : 0);
 
     const saved = profile?.milestones && typeof profile.milestones === 'object' ? profile.milestones : {};
     // 높은 단계를 받았으면 앱은 그 아래를 모두 받은 것으로 본다(js/milestone-helpers.js).

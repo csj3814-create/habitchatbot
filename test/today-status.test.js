@@ -24,6 +24,10 @@ test('today is done when either the points or lastLogDate say so, and the streak
     const broken = describeTodayStatus({ lastLogDate: '2026-12-08', currentStreak: 4 }, PAST.slice(0, 3), TODAY);
     assert.deepEqual([broken.done, broken.streak], [false, 0]);
 
+    // 오늘을 먼저 적고 어제를 나중에 적었다. 앱은 회원 문서의 연속을 다시 고치지 않아 1로 남는다.
+    const backFilled = describeTodayStatus({ lastLogDate: TODAY, currentStreak: 1 }, [...PAST, day(TODAY)], TODAY);
+    assert.deepEqual([backFilled.done, backFilled.streak], [true, 5]);
+
     // 앱을 열기만 해서 저장된 오늘 걸음 문서는 기록이 아니다. 날짜가 아닌 값도 오늘로 보지 않는다.
     const opened = describeTodayStatus({ lastLogDate: 'unknown', currentStreak: 4 }, [...PAST, { date: TODAY, steps: { count: 900 } }], TODAY);
     assert.deepEqual([opened.done, opened.streak], [false, 0]);
@@ -108,14 +112,17 @@ test('!내습관 ends with what is left to do today', async () => {
     for (const sharedRoom of [false, true]) {
         assert.deepEqual(lastLines(await done({ sharedRoom }), 2), [
             '오늘 기록 완료 · 연속 5일 · 7일 보너스(45P)까지 2일',
-            '오늘 더 받을 수 있는 포인트: 식단 +20P · 마음 +20P'
+            '오늘 식단 +20P · 마음 +20P 더 받을 수 있어요.'
         ]);
     }
 
     const open = loadMyHabits({ lastLogDate: '2026-12-09', currentStreak: 4 }, PAST);
-    assert.equal(lastLines(await open(), 1)[0], '오늘은 아직이에요. 하나만 남기면 연속 5일이에요.');
+    assert.equal(lastLines(await open(), 1)[0], '오늘은 아직이에요. 식단·운동·마음 중 하나만 남기면 연속 5일이에요.');
+    // 체중만 적은 날은 기록한 날이 아니다.
+    const weighed = loadMyHabits({ lastLogDate: '2026-12-09', currentStreak: 4 }, [...PAST, { date: TODAY, metrics: { weight: 70 } }]);
+    assert.equal(lastLines(await weighed(), 1)[0], '오늘은 아직이에요. 식단·운동·마음 중 하나만 남기면 연속 5일이에요.');
     const beforeBonus = loadMyHabits({ lastLogDate: '2026-12-09', currentStreak: 6 }, PAST);
-    assert.equal(lastLines(await beforeBonus(), 1)[0], '오늘은 아직이에요. 하나만 남기면 연속 7일, 보너스 45P도 받을 수 있어요.');
+    assert.equal(lastLines(await beforeBonus(), 1)[0], '오늘은 아직이에요. 식단·운동·마음 중 하나만 남기면 연속 7일, 7일 보너스(45P) 달성이에요.');
     const broken = loadMyHabits({ lastLogDate: '2026-12-01', currentStreak: 6 }, PAST.slice(0, 2));
     assert.equal(lastLines(await broken(), 1)[0], '오늘 기록을 남기면 연속 기록이 다시 시작돼요.');
 });
@@ -136,12 +143,23 @@ test('the room never learns today\'s points of a member who hides points, or of 
         loadMyHabits({ lastLogDate: TODAY, currentStreak: 5, settings: { shareSettings }, ...extra }, records)({ sharedRoom: true });
 
     const hiddenPoints = await withSettings({ hidePoints: true });
-    assert.doesNotMatch(hiddenPoints, /더 받을 수 있는 포인트/);
+    assert.doesNotMatch(hiddenPoints, /더 받을 수/);
     assert.match(hiddenPoints, /오늘 기록 완료 · 연속 5일/);
 
     const hiddenExercise = await withSettings({ hideExercise: true });
-    assert.equal(lastLines(hiddenExercise, 1)[0], '오늘 더 받을 수 있는 포인트: 식단 +20P · 마음 +20P');
+    assert.equal(lastLines(hiddenExercise, 1)[0], '오늘 식단 +20P · 마음 +20P 더 받을 수 있어요.');
 
     const bonus = await withSettings({ hidePoints: true }, { milestones: { streak3: { achieved: true, bonusClaimed: false } } });
     assert.equal(lastLines(bonus, 1)[0], '받을 보너스 1개가 있어요. 앱 내 기록 탭의 「나의 마일스톤」에서 눌러 받으세요.');
+
+    // 회원 설정이 없던 때에 숨긴 회원: 설정은 지난 기록에만 있고, 오늘은 자동 저장이라 설정이 없거나 아직 기록이 없다.
+    const hidEarlier = PAST.map((record) => ({ ...record, shareSettings: { hidePoints: true } }));
+    const autoSaved = await loadMyHabits({ lastLogDate: TODAY, currentStreak: 5 }, [...hidEarlier, day(TODAY)])({ sharedRoom: true });
+    assert.equal(lastLines(autoSaved, 1)[0], '오늘 기록 완료 · 연속 5일 · 7일 보너스(45P)까지 2일');
+    const notYet = await loadMyHabits({
+        lastLogDate: '2026-12-09',
+        currentStreak: 4,
+        milestones: { streak3: { achieved: true, bonusClaimed: false } }
+    }, hidEarlier)({ sharedRoom: true });
+    assert.match(lastLines(notYet, 1)[0], /^받을 보너스 1개가 있어요/);
 });
