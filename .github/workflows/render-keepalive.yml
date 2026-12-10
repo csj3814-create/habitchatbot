@@ -1,5 +1,7 @@
 name: Render Keepalive
 
+# GitHub은 이 예약을 하루 3번쯤만 실행한다(README 배포 메모). 낮에는 서버가 스스로 깨어 있으므로,
+# 이 작업이 하는 일은 아침에 잠든 서버를 깨우는 것이다.
 on:
   schedule:
     - cron: '*/10 * * * *'
@@ -49,7 +51,8 @@ jobs:
         if: steps.window.outputs.in_sleep != 'true'
         shell: bash
         run: |
-          curl -fsS --max-time 30 --retry 2 --retry-delay 5 \
+          # 잠든 서버가 깨는 데 27초까지 걸렸다.
+          curl -fsS --max-time 90 --retry 2 --retry-delay 5 \
             -A "github-actions-render-keepalive" \
             "$RENDER_PING_URL" \
             -o /dev/null \
