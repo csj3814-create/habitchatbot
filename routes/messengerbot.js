@@ -412,12 +412,12 @@ ${LENGTH_DIRECTIVE}
                 return res.json({ reply: GEMINI_TIMEOUT_REPLY });
             }
             const answer = sanitizeModelText(result.response.text());
-            // 빈 답은 방에 아무것도 올라가지 않는다. 아래 안내로 답한다.
-            if (!answer) throw new Error('Gemini returned an empty answer');
             const reply = renderCoachReply(answer, {
                 footer: linkNudge,
                 maxLength: EMERGENCY_REPLY.test(answer) ? EMERGENCY_REPLY_MAX_LENGTH : KAKAO_REPLY_MAX_LENGTH
-            });
+            }).trim();
+            // 답이 비었거나 목록에 없는 영상 태그뿐이면 남는 글이 없다. 빈 답은 방에 올라가지 않으므로 아래 안내로 답한다.
+            if (!reply) throw new Error('Gemini returned an empty answer');
             // Server-side time only. If members still wait much longer than
             // this, the delay is on the phone (notification pickup or reply).
             console.log(

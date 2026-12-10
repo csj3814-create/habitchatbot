@@ -771,7 +771,7 @@ test('messengerbot answers with the apology instead of an empty reply', async (t
         path.join(__dirname, '..', 'routes', 'messengerbot.js'),
         buildRouterMocks()
     );
-    for (const text of ['', '  \n']) {
+    for (const text of ['', '  \n', '[영상:AAAAAAAAAAA]']) {
         const router = createMessengerbotRouter({
             getChatSession: () => ({ sendMessage: async () => ({ response: { text: () => text } }) })
         });
