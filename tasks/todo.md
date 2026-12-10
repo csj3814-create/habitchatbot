@@ -1136,7 +1136,7 @@ KST 01–07시에는 self-ping과 GitHub Actions keepalive가 둘 다 쉬기 때
     - 영향: 단톡방 코드 연결(주 경로)은 정상. 답이 없는 곳으로 보내는 안내는 둘이다 — 단톡방 `!내습관` 의 「해빛코치 1:1의 !내습관」 문구(`commands/myHabits.js`)와 앱 프로필의 「1:1 채팅으로 연결하기」(앱 저장소).
     - 다시 쓰기로 하면: 챗봇 관리자센터에서 스킬 URL `https://habitchatbot.onrender.com/api/chat` 와 채널 연결을 확인하고 `KAKAO_BOT_ID` 를 넣는다. 카카오 요청은 카카오 서버 IP 로 묶여 오므로 1:1 사용자가 늘면 IP당 분당 30 을 나눠 쓴다. 그때 `user.id` 별로 세는 것을 검토한다.
   - [x] `req.ip` 가 Render 내부 주소(10.x)로 찍히던 문제(브랜치 fix-client-ip). 같은 기기에서 보낸 요청의 남은 횟수가 28→27→29 로 오르내려, IP당 제한을 내부 주소별로 세고 있었다. `trust proxy` 를 1 에서 `utils/trustedProxies.js` 의 함수로 바꿨다. 내부망·Cloudflare 주소를 뒤에서 세 단계까지만 건너뛴다. 처음에는 목록에 있으면 끝까지 건너뛰어, Cloudflare Workers 에서 보내면 가짜 주소로 제한을 피할 수 있었다(검토에서 찾아 고침).
-    - [x] 배포 뒤 확인(2026-12-10, d875819): 같은 기기의 요청이 29→22 로 차례대로 줄고, 가짜 `X-Forwarded-For` 를 바꿔 넣어도 22→16 으로 이어서 줄었다. 남은 것: 틀린 키 요청 로그(`Invalid API key attempt from IP`, 12-10 20:28)의 주소가 공인 IP 인지 사용자가 Render 로그에서 본다(모두가 한 칸에 묶인 경우와 구분).
+    - [x] 배포 뒤 확인(2026-12-10, d875819): 같은 기기의 요청이 29→22 로 차례대로 줄고, 가짜 `X-Forwarded-For` 를 바꿔 넣어도 22→16 으로 이어서 줄었다. 틀린 키 요청 로그(`Invalid API key attempt from IP`, 12-10 20:28)에도 `10.x` 가 아닌 공인 IP 가 찍힌 것을 사용자가 Render 로그에서 확인했다.
   - [ ] 실제 방에서: 새 회원 환영 답장(앱 주소·「사용법이 궁금하면 !안내」), 밤 !오늘 의 카톡 미리보기. 앱 주소가 유튜브 링크보다 먼저 나와 미리보기 카드가 유튜브 영상에서 habitschool.kr 로 바뀔 수 있다. 유튜브 미리보기가 중요하면 자리를 다시 정한다.
   - [x] retention 로그 확인(2026-12-10): `Checked 12 linked app accounts, 0 deleted from the app; removed 0 chat links and 0 share tokens.`
   - [ ] (선택) 병합 뒤 Actions 에서 Update Video Catalog 를 한 번 수동 실행해 통과하는지(카탈로그가 최신이라 "No catalog changes." 예상). 다음 월요일 정기 실행의 Commit 단계도 한 번 본다.
