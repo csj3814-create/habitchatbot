@@ -852,30 +852,6 @@ test('handleApp keeps the app-start copy short and points to the web app', async
     assert.doesNotMatch(result, /!연결/);
 });
 
-test('buildDirectChatOnlyMessage explains that connect commands are 1:1 only', async () => {
-    const { buildDirectChatOnlyMessage } = loadWithMocks(
-        path.join(__dirname, '..', 'commands', 'connect.js'),
-        {
-            '../modules/userMapping': {
-                getMapping: async () => null,
-                getDisplayName: (user) => user.displayName
-            },
-            '../modules/chatbotConnect': {
-                createChatbotConnectToken: async () => {
-                    throw new Error('should not be called');
-                }
-            }
-        }
-    );
-
-    const result = buildDirectChatOnlyMessage();
-
-    assert.match(result, /1:1/);
-    assert.match(result, /!연결/);
-    assert.match(result, /pf\.kakao\.com\/_QDZZX\/chat/);
-    assert.doesNotMatch(result, /!등록/);
-});
-
 test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labels', async () => {
     const { loadLeaderboardLabels } = loadWithMocks(
         path.join(__dirname, '..', 'modules', 'leaderboardLabels.js'),
@@ -1062,16 +1038,17 @@ const PRIVATE_RECORD = {
     shareSettings: {}
 };
 
-test('the group room never shows weight or glucose, the 1:1 channel still does', async () => {
+test('the group room never shows weight or glucose and points to the app', async () => {
     const handleMyHabits = loadMyHabitsForPrivacy({ record: PRIVATE_RECORD, profile: {} });
 
     const room = await handleMyHabits({ displayName: '김해빛' }, { sharedRoom: true });
     assert.doesNotMatch(room, /71\.4|kg|132/);
-    assert.match(room, /체중·혈당은 앱이나 해빛코치 1:1의 !내습관에서 볼 수 있어요/);
+    assert.match(room, /체중·혈당은 앱에서 볼 수 있어요/);
+    assert.doesNotMatch(room, /1:1/);
 
     const direct = await handleMyHabits({ displayName: '김해빛' });
     assert.match(direct, /체중 71\.4kg \| 혈당 132/);
-    assert.doesNotMatch(direct, /해빛코치 1:1/);
+    assert.doesNotMatch(direct, /앱에서 볼 수 있어요/);
 
     const noMetrics = await loadMyHabitsForPrivacy({ record: { ...PRIVATE_RECORD, metrics: {} }, profile: {} })(
         { displayName: '김해빛' }, { sharedRoom: true }

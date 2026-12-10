@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 
@@ -1290,43 +1291,11 @@ test('with KAKAO_BOT_ID set, another bot.id gets 403 and the same bot.id passes'
     assert.deepEqual(counts.sessions, ['kakao:kakao-user-1']);
 });
 
-test('without KAKAO_BOT_ID nothing is blocked and up to three distinct bot.ids are logged, escaped and capped', async () => {
-    const warns = [];
-    const originalWarn = console.warn;
-    console.warn = (...args) => warns.push(args.join(' '));
-    // 누구나 먼저 요청을 보낼 수 있다. 꾸민 첫 값이 가짜 로그 줄을 만들거나 진짜 bot.id 를 가리면 안 된다.
-    const forged = 'x\n[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=fake\u2028y';
-    try {
-        const counts = { sessions: [], habitLogs: 0 };
-        const router = countingAiRouter(counts, { kakaoBotId: '' });
-
-        // bot.id 가 없거나 문자열·숫자가 아닌 요청은 남길 값이 없다. 같은 값은 한 번만, 서로 다른 값은 3개까지 남긴다.
-        for (const body of [
-            buildKakaoBody('!안녕'),
-            botBody('!안녕', ['bot-a']),
-            botBody('!안녕', forged),
-            botBody('!안녕', 'bot-a'),
-            botBody('!안녕', ' bot-a '),
-            botBody('!안녕', 'y'.repeat(500)),
-            botBody('!안녕', 'bot-d')
-        ]) {
-            const response = await postJsonToRouter(router, body);
-            assert.equal(response.status, 200);
-            assert.equal(response.json.template.outputs[0].simpleText.text, 'AI');
-        }
-    } finally {
-        console.warn = originalWarn;
-    }
-
-    const logged = warns.filter((line) => line.includes('KAKAO_BOT_ID'));
-    assert.deepEqual(logged, [
-        '[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="x\\n[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=fake\\u2028y"',
-        '[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="bot-a"',
-        `[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="${'y'.repeat(79)}`
-    ]);
-    for (const line of logged) {
-        assert.doesNotMatch(line, /[\r\n\u2028\u2029]/);
-    }
+test('index.js opens /api/chat only when KAKAO_BOT_ID is set', () => {
+    // index.js 는 불러오면 서버가 켜져 글자로만 확인한다.
+    const source = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8').replace(/\r\n/g, '\n');
+    assert.equal(source.split("'/api/chat'").length - 1, 1);
+    assert.match(source, /\nif \(config\.KAKAO_BOT_ID\) \{\n    app\.use\('\/api\/chat', createKakaoRouter\(/);
 });
 
 test('KAKAO_BOT_ID is read from the environment, trimmed, and empty when unset', () => {

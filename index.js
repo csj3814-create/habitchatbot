@@ -188,7 +188,11 @@ app.post('/api/chatbot-connect/complete', async (req, res) => {
     }
 });
 
-app.use('/api/chat', createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedImageUrl }));
+// 카카오 1:1 채널은 쓰지 않는다(2026-12-10 결정). /api/chat 은 인증 없이 Gemini 를 부를 수 있는 주소라,
+// 요청을 가려낼 봇 ID 가 있을 때만 연다.
+if (config.KAKAO_BOT_ID) {
+    app.use('/api/chat', createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedImageUrl }));
+}
 app.use('/api/messengerbot', createMessengerbotRouter({ getChatSession, videoMatcher }));
 
 if (config.RETENTION_PURGE_ENABLED) {
@@ -223,7 +227,9 @@ setInterval(() => {
 
 const server = app.listen(config.PORT, () => {
     console.log(`Habits School Chatbot Server Running on http://localhost:${config.PORT}`);
-    console.log(`Kakao Endpoint:            POST http://localhost:${config.PORT}/api/chat`);
+    console.log(config.KAKAO_BOT_ID
+        ? `Kakao Endpoint:            POST http://localhost:${config.PORT}/api/chat`
+        : 'Kakao Endpoint:            off (KAKAO_BOT_ID is not set)');
     console.log(`MessengerBot Endpoint:     POST http://localhost:${config.PORT}/api/messengerbot`);
     console.log(`Haebit Share Page:         GET  http://localhost:${config.PORT}/:shareCode`);
     console.log(`Haebit Video Progress:     GET  http://localhost:${config.PORT}/video/:shareCode`);

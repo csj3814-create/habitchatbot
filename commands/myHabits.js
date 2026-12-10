@@ -2,7 +2,7 @@
  * !내습관: 연결된 사용자의 최근 기록과 7일 추세를 요약합니다.
  *
  * 단톡방(sharedRoom)은 약 200명이 본다. 그곳에서는
- *  - 체중·혈당 수치를 싣지 않는다(앱 방침의 민감정보). 1:1 채널과 앱에서는 본다.
+ *  - 체중·혈당 수치를 싣지 않는다(앱 방침의 민감정보). 앱에서 본다.
  *  - 감사일기 문장은 회원이 마음을 공개한 경우에만 인용한다(앱 v607 회원 단위 공개 설정).
  *    앱 갤러리가 싣지 않는 날짜에 쓴 글도 인용하지 않는다(isGratitudeQuotableOn).
  *  - 잔 시간은 회원이 마음을 공개한 경우에만 보인다.
@@ -40,7 +40,7 @@ const {
     resolveStreak
 } = require('../modules/statsHelpers');
 
-const SHARED_ROOM_METRICS_HINT = '체중·혈당은 앱이나 해빛코치 1:1의 !내습관에서 볼 수 있어요.';
+const SHARED_ROOM_METRICS_HINT = '체중·혈당은 앱에서 볼 수 있어요.';
 
 async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateStr() } = {}) {
     let displayName = getDisplayName(user);

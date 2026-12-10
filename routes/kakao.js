@@ -1,5 +1,7 @@
 /**
  * Kakao skill webhook: POST /api/chat
+ *
+ * KAKAO_BOT_ID 가 있을 때만 열린다(index.js). 지금은 1:1 채널을 쓰지 않아 닫혀 있다.
  */
 
 const { Router } = require('express');
@@ -92,10 +94,6 @@ const MEDIA_WITHOUT_CALLBACK_REPLY = '사진 분석은 지금 바로 할 수 없
 
 // 허용 목록을 실제 카카오 콜백 주소와 맞춰 보려고 받아들인 콜백 호스트를 프로세스당 한 번 남긴다.
 let callbackHostLogged = false;
-// KAKAO_BOT_ID 가 없을 때, 운영자가 Render 에 넣을 수 있게 받은 bot.id 를 남긴다(비밀이 아니다).
-// 처음 온 요청이 꾸민 것이어도 진짜 값이 보이도록, 서로 다른 값을 프로세스당 몇 개까지 남긴다.
-const MAX_LOGGED_BOT_IDS = 3;
-const loggedBotIds = new Set();
 
 function kakaoText(text) {
     return { version: '2.0', template: { outputs: [{ simpleText: { text } }] } };
@@ -106,14 +104,6 @@ function readId(value) {
     if (typeof value === 'string') return value.trim();
     if (typeof value === 'number' && Number.isFinite(value)) return String(value);
     return '';
-}
-
-// 본문 값을 로그에 그대로 쓰면 줄바꿈으로 가짜 로그 줄을 만들 수 있다. 따옴표로 감싸 제어 문자와
-// ASCII 밖 문자를 이스케이프하고 길이를 자른다.
-function describeLoggedId(id) {
-    return JSON.stringify(id)
-        .replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
-        .slice(0, 80);
 }
 
 /**
@@ -162,18 +152,9 @@ function createKakaoRouter({
 
     router.post('/', async (req, res) => {
         // /api/chat 은 인증이 없다. 우리 봇(bot.id)에서 온 요청만 받는다. 응답에는 무엇이 틀렸는지 적지 않는다.
-        const botId = readId(req.body?.bot?.id);
-        if (kakaoBotId) {
-            if (botId !== kakaoBotId) {
-                console.warn('[Kakao] Refused a request from an unexpected bot.id');
-                return res.status(403).json(kakaoText('요청을 처리할 수 없어요.'));
-            }
-        } else if (botId && loggedBotIds.size < MAX_LOGGED_BOT_IDS) {
-            const shown = describeLoggedId(botId);
-            if (!loggedBotIds.has(shown)) {
-                loggedBotIds.add(shown);
-                console.warn(`[Kakao] KAKAO_BOT_ID is not set; incoming bot.id=${shown}`);
-            }
+        if (kakaoBotId && readId(req.body?.bot?.id) !== kakaoBotId) {
+            console.warn('[Kakao] Refused a request from an unexpected bot.id');
+            return res.status(403).json(kakaoText('요청을 처리할 수 없어요.'));
         }
 
         // user.id 가 없거나 문자열·숫자가 아니면 회원을 구분할 수 없다. 예전처럼 모두 'kakao_user' 한 사람으로 합치지 않는다.

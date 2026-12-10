@@ -1,15 +1,5 @@
-const config = require('../config');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const { createChatbotConnectToken } = require('../modules/chatbotConnect');
-
-function buildDirectChatOnlyMessage() {
-    return `보안을 위해 계정 연결 명령은 오픈톡방이나 단체방에서 사용할 수 없어요.
-
-해빛코치 1:1 바로가기
-${config.KAKAO_CHANNEL_CHAT_URL}
-
-위 링크로 1:1 채팅방을 열고 !연결 을 입력해 주세요.`;
-}
 
 async function handleConnect(user) {
     const displayName = getDisplayName(user);
@@ -34,7 +24,4 @@ async function handleConnect(user) {
     };
 }
 
-module.exports = {
-    handleConnect,
-    buildDirectChatOnlyMessage
-};
+module.exports = { handleConnect };
