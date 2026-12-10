@@ -85,9 +85,11 @@ test('the phone with the right key is not held to the per-IP limit; everyone els
     // 맞는 키라도 다른 경로는 그대로 IP 제한을 받는다.
     assert.equal(await post('/api/chat', { 'x-api-key': KEY }), 429);
 
+    // 주소에 넣은 키는 키로 치지 않는다.
+    assert.equal(await post(`/api/messengerbot?apiKey=${KEY}`), 429);
+
     // 폰은 계속 통과한다.
     assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }), 200);
-    assert.equal(await post(`/api/messengerbot?apiKey=${KEY}`), 200);
 });
 
 test('nothing skips the per-IP limit when the server has no MessengerBot key', async (t) => {
@@ -113,7 +115,7 @@ test('keyed phone requests share one overall cap whatever sender they name', asy
     assert.equal(over.status, 429);
     // IP 제한과 같은 카카오 형식이라 폰은 방에 올리지 않고 로그만 남긴다.
     assert.deepEqual(over.body, KAKAO_LIMIT_BODY);
-    assert.equal(await post(`/api/messengerbot?apiKey=${KEY}`, {}, '회원7'), 429);
+    assert.equal(await post('/api/messengerbot', { 'x-api-key': KEY }, '회원7'), 429);
 
     // 키 없는 요청과 다른 경로는 이 상한을 쓰지 않고 IP 한도(3)를 따로 쓴다.
     for (let i = 1; i <= 3; i += 1) {
@@ -189,14 +191,17 @@ test('MESSENGERBOT_KEYED_RATE_MAX is read from the environment and falls back to
     }
 });
 
-test('hasValidApiKey accepts only the configured key from the header or the query', (t) => {
+test('hasValidApiKey accepts only the configured key, and only from the header', (t) => {
     useMessengerKey(t, KEY);
 
     assert.equal(hasValidApiKey({ headers: { 'x-api-key': KEY }, query: {} }), true);
     assert.equal(hasValidApiKey({ headers: { 'x-api-key': ` ${KEY} ` }, query: {} }), true);
-    assert.equal(hasValidApiKey({ headers: {}, query: { apiKey: KEY } }), true);
-    assert.equal(hasValidApiKey({ headers: {}, query: { key: KEY } }), true);
-    assert.equal(hasValidApiKey({ headers: { 'x-api-key': 'wrong-key' }, query: {} }), false);
+    assert.equal(hasValidApiKey({ headers: {}, query: { apiKey: KEY } }), false);
+    assert.equal(hasValidApiKey({ headers: {}, query: { key: KEY } }), false);
+    // 길이가 달라도, 글자 수는 같은데 바이트 수가 달라도 오류 없이 틀린 키다.
+    for (const wrong of ['wrong-key', KEY.slice(1), `${KEY}x`, KEY.toUpperCase(), '가'.repeat(KEY.length), [KEY], undefined]) {
+        assert.equal(hasValidApiKey({ headers: { 'x-api-key': wrong }, query: {} }), false);
+    }
     assert.equal(hasValidApiKey({ headers: {}, query: {} }), false);
 
     process.env.MESSENGER_API_KEY = '';
