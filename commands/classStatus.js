@@ -14,7 +14,7 @@ async function handleClassStatus(sender) {
     }
 
     if (!stats || stats.totalRecords === 0) {
-        return `📊 해빛스쿨 현황\n━━━━━━━━━━━━━━━\n이번 주 기록이 아직 없어요!\n\n🌟 첫 번째로 앱에 기록하고\n오픈톡방에 !오늘 으로 확인해보세요!`;
+        return `📊 해빛스쿨 현황\n━━━━━━━━━━━━━━━\n이번 주 기록이 아직 없어요!\n\n🌟 첫 번째로 앱에 기록하고\n!오늘 로 확인해 보세요!`;
     }
 
     const today = new Date();

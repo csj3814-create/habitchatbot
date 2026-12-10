@@ -8,7 +8,7 @@ const config = require('./config');
 const serviceAccount = require('./serviceAccountKey.json');
 const { createGeminiManager } = require('./utils/gemini');
 const { createVideoMatcher } = require('./utils/videoCatalog');
-const { createHabitLogger, isAllowedImageUrl } = require('./utils/habitLogger');
+const { isAllowedImageUrl } = require('./utils/imageUrls');
 const { shouldRunSelfPing } = require('./utils/selfPingWindow');
 const { createApiLimiter } = require('./utils/apiLimiter');
 const { trustProxy } = require('./utils/trustedProxies');
@@ -48,7 +48,6 @@ const db = admin.database();
 const app = express();
 const { getChatSession } = createGeminiManager();
 const videoMatcher = createVideoMatcher();
-const { checkAndLogHabits } = createHabitLogger(db);
 
 app.set('trust proxy', trustProxy);
 app.use(express.json());
@@ -191,7 +190,7 @@ app.post('/api/chatbot-connect/complete', async (req, res) => {
 // 카카오 1:1 채널은 쓰지 않는다(2026-12-10 결정). /api/chat 은 인증 없이 Gemini 를 부를 수 있는 주소라,
 // 요청을 가려낼 봇 ID 가 있을 때만 연다.
 if (config.KAKAO_BOT_ID) {
-    app.use('/api/chat', createKakaoRouter({ db, getChatSession, checkAndLogHabits, isAllowedImageUrl }));
+    app.use('/api/chat', createKakaoRouter({ getChatSession, isAllowedImageUrl }));
 }
 app.use('/api/messengerbot', createMessengerbotRouter({ getChatSession, videoMatcher }));
 

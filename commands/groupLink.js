@@ -6,7 +6,7 @@
  * are reading. Nothing here repeats the submitted code either.
  */
 
-const { linkByCode } = require('../modules/chatLink');
+const { linkByCode, LINK_STEPS } = require('../modules/chatLink');
 const { getMapping, removeMapping, getDisplayName } = require('../modules/userMapping');
 
 const UNLINK_KEYWORDS = new Set(['해제', '연결해제', '연결 해제']);
@@ -18,8 +18,7 @@ function isUnlinkRequest(args) {
 function buildGroupLinkGuideMessage() {
     return `앱 계정 연결하기
 
-1. 해빛스쿨 앱 프로필에서 연결 코드 만들기
-2. 여기에 !연결 코드 입력 (예: !연결 ABCD1234)
+${LINK_STEPS}
 
 코드는 10분 동안만 쓸 수 있어요.
 연결을 끊으려면 !연결 해제 를 입력해 주세요.`;

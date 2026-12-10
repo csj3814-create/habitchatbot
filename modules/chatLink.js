@@ -110,27 +110,34 @@ async function resolveLinkedAccount(user) {
         : { status: 'unlinked', mapping: null };
 }
 
+// 앱에서 연결 코드를 만드는 자리(habitschool index.html #profile-group-friends, 「👥 친구·초대」 묶음 맨 위
+// 「해빛코치 계정 연결」 카드)와 하는 일. 앱의 「복사하기」는 '!연결 코드' 한 줄을 통째로 복사한다.
+const LINK_STEPS = `1. 해빛스쿨 앱 프로필의 「친구·초대」에서 연결 코드 만들기
+2. 복사해서 여기에 그대로 붙여넣기 (예: !연결 ABCD1234)`;
+
 /**
  * Copy for "we cannot find your account".
  *
  * Deliberately does not claim the link "broke": a renamed member and a
  * first-time speaker look identical to the server, so asserting a broken link
- * would be a lie to anyone who never linked. This wording is true either way.
+ * would be a lie to anyone who never linked. Most people who see this are
+ * linking for the first time, so the steps come first and the nickname note last.
  */
 function buildUnlinkedMessage(user) {
     const displayName = getDisplayName(user);
 
-    return `${displayName}님의 앱 계정 연결을 확인하지 못했어요.
-닉네임을 바꾸셨다면 연결이 풀렸을 수 있어요.
+    return `${displayName}님, 앱 계정을 연결하면 볼 수 있어요.
 
-앱 프로필에서 연결 코드를 만든 뒤
-!연결 코드 를 입력해 주세요.`;
+${LINK_STEPS}
+
+연결했는데도 이 안내가 나오면 카톡 닉네임이 바뀌어서일 수 있어요. 같은 방법으로 다시 연결하면 돼요.`;
 }
 
 module.exports = {
     linkByCode,
     resolveLinkedAccount,
     buildUnlinkedMessage,
+    LINK_STEPS,
     isLinkCodeShaped,
     normalizeLinkCode,
     LINK_CODE_REGEX

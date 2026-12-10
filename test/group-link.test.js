@@ -44,6 +44,7 @@ function loadGroupLink({ linkResult, existingMapping = null } = {}) {
 
     const groupLink = loadWithMocks(GROUP_LINK_PATH, {
         '../modules/chatLink': {
+            LINK_STEPS: require('../modules/chatLink').LINK_STEPS,
             linkByCode: async (args) => {
                 calls.linkArgs.push(args);
                 return linkResult;

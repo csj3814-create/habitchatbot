@@ -200,9 +200,11 @@ test('buildUnlinkedMessage does not claim the link broke', async () => {
     const { chatLink } = loadChatLink({ codeVerdict: null });
     const message = chatLink.buildUnlinkedMessage(makeUser('민수'));
 
-    assert.match(message, /민수/);
-    assert.match(message, /닉네임을 바꾸셨다면/);
-    assert.match(message, /!연결 코드/);
+    assert.match(message, /^민수님, 앱 계정을 연결하면 볼 수 있어요/);
+    // 처음 연결하는 회원이 대부분이라 방법이 먼저, 닉네임 이야기는 맨 끝이다.
+    assert.match(message, /프로필의 「친구·초대」에서 연결 코드 만들기/);
+    assert.match(message, /!연결 ABCD1234/);
+    assert.ok(message.indexOf('닉네임이 바뀌어서일 수') > message.indexOf('!연결 ABCD1234'));
     // A first-time speaker looks identical to a renamed one, so the copy must
     // not assert that a link previously existed.
     assert.doesNotMatch(message, /연결이 풀렸어요/);

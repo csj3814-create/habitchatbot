@@ -16,6 +16,7 @@ const {
     buildKakaoConnectCardResponse
 } = require('../utils/kakaoTemplate');
 const { createChatIdentity } = require('../utils/chatIdentity');
+const { describeMessageForLog } = require('../utils/logSafeMessage');
 const { sanitizeModelText, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
 const { renderCoachReply } = require('../utils/videoCatalog');
 const { handleToday } = require('../commands/today');
@@ -39,29 +40,6 @@ const {
 const { handleYoutubeRecommendation } = require('../commands/youtubeRecommendation');
 const { handleHbt, isHbtCommand } = require('../commands/hbt');
 const { handleChangelog } = require('../commands/changelog');
-
-const HELP_MSG = `명령어 안내
-!오늘 - 전체 기록 요약
-!내습관 - 내 기록 보기
-!식단 - 식단 현황 + AI 코칭
-!운동 - 운동 현황 + AI 코칭
-!마음 - 마음 현황 + AI 코칭
-!주간 - 주간 리포트
-!클래스 - 전체 현황
-!순위 - 이번 주 리더보드
-!HBT - HBT 안내와 내 포인트·예치 챌린지
-!업데이트 - 앱 최신 업데이트 소식
-!연결 - 앱에서 계정 연결 마무리
-!등록 코드 - 앱 계정 연결
-!내코드 - 내 친구 코드 확인
-!친구 코드 - 친구 요청
-!공유 - 내 최신 인증 카드 공유
-!해빛 - 해빛스쿨 소개 영상
-!명상 - 명상/호흡 실습 영상
-!해빛기록 - 로그인 없이 볼 수 있는 내 하루 기록 링크
-!해빛영상 - 사진·영상·감사일기 하루 영상
-
-그 외에는 자유롭게 질문해도 괜찮아요.`;
 
 function cmdResponse(text) {
     return {
@@ -138,9 +116,7 @@ function describeUrlHost(value) {
 const CALLBACK_POST_OPTIONS = { timeout: 5000, maxRedirects: 0 };
 
 function createKakaoRouter({
-    db,
     getChatSession,
-    checkAndLogHabits,
     isAllowedImageUrl,
     geminiTimeouts = {},
     kakaoBotId = config.KAKAO_BOT_ID
@@ -180,7 +156,7 @@ function createKakaoRouter({
             || req.body.userRequest?.params?.media?.url;
         const isMedia = Boolean(photo);
 
-        console.log(`--- Incoming Kakao Request: ${userMessage} ---`);
+        console.log(`[Kakao] Message: ${describeMessageForLog(userMessage)}`);
         console.log(`Media detected: ${isMedia ? 'YES' : 'NO'}`);
 
         if (!isMedia && !userMessage.startsWith('!')) {
@@ -333,12 +309,6 @@ function createKakaoRouter({
 ${buildStudentAddressPrompt(user.displayName)}
 
 사용자 메시지: ${actualQuestion}`;
-
-        // 기다리지 않는다. 습관 기록은 Realtime Database 쓰기라 연결이 끊긴 동안은 끝나지 않을 수 있고, 그러면
-        // 카카오 5초 안에 보내야 할 콜백 응답과 Gemini 타이머가 모두 밀린다.
-        checkAndLogHabits(user.userId, actualQuestion).catch((error) => {
-            console.error('[Kakao] Habit log failed:', error.message);
-        });
 
         // 허용하지 않은 주소면 콜백을 쓰지 않고 아래에서 바로 답한다. 주소 전체(일회용 토큰)가 아니라 호스트만 남긴다.
         const useCallback = Boolean(callbackUrl) && isAllowedKakaoCallbackUrl(callbackUrl);

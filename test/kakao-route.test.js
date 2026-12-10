@@ -143,7 +143,6 @@ test('kakao accepts a pasted !연결 <코드> instead of dropping it into the AI
         getChatSession() {
             throw new Error('a link code must never reach Gemini');
         },
-        checkAndLogHabits: async () => {},
         isAllowedImageUrl: () => false
     });
 
@@ -160,7 +159,6 @@ test('kakao accepts a pasted !연결 <코드> instead of dropping it into the AI
 });
 
 test('kakao help commands return immediately without habit logging or Gemini session', async () => {
-    let habitLogCalls = 0;
     let chatSessionCalls = 0;
     let guideCalls = 0;
     let appCardCalls = 0;
@@ -228,9 +226,6 @@ test('kakao help commands return immediately without habit logging or Gemini ses
             chatSessionCalls += 1;
             throw new Error('getChatSession should not be called for help commands');
         },
-        checkAndLogHabits: async () => {
-            habitLogCalls += 1;
-        },
         isAllowedImageUrl: () => true
     });
 
@@ -244,7 +239,6 @@ test('kakao help commands return immediately without habit logging or Gemini ses
     assert.equal(appResponse.json.template.outputs[0].basicCard.title, 'APP_CARD');
     assert.equal(appResponse.json.template.quickReplies[0].messageText, '!오늘');
 
-    assert.equal(habitLogCalls, 0);
     assert.equal(chatSessionCalls, 0);
     assert.equal(guideCalls, 1);
     assert.equal(appCardCalls, 1);
@@ -314,7 +308,6 @@ test('kakao freeform prompt treats the user as a Habits School student', async (
                 }
             };
         },
-        checkAndLogHabits: async () => {},
         isAllowedImageUrl: () => true
     });
 
@@ -399,9 +392,6 @@ test('kakao share command replies with the app share-card link in one bubble', a
         getChatSession() {
             throw new Error('getChatSession should not be called for share command');
         },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for share command');
-        },
         isAllowedImageUrl: () => true
     });
 
@@ -481,9 +471,6 @@ test('kakao routes static video links and haebit record alias without habit logg
         getChatSession() {
             throw new Error('getChatSession should not be called for static video or haebit commands');
         },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for static video or haebit commands');
-        },
         isAllowedImageUrl: () => true
     });
 
@@ -502,7 +489,7 @@ test('kakao routes static video links and haebit record alias without habit logg
     assert.equal(storiesResponse.status, 200);
     assert.match(
         storiesResponse.json.template.outputs[0].simpleText.text,
-        /https:\/\/habitschool\.web\.app\/stories$/
+        /https:\/\/habitschool\.kr\/stories$/
     );
 
     const recordResponse = await postJsonToRouter(router, buildKakaoBody('!해빛기록'));
@@ -583,9 +570,6 @@ test('kakao routes best-record commands without habit logging or Gemini', async 
         getChatSession() {
             throw new Error('getChatSession should not be called for best-record commands');
         },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for best-record commands');
-        },
         isAllowedImageUrl: () => true
     });
 
@@ -661,9 +645,6 @@ test('kakao routes YouTube recommendation commands without habit logging or Gemi
         getChatSession() {
             throw new Error('getChatSession should not be called for YouTube recommendation commands');
         },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for YouTube recommendation commands');
-        },
         isAllowedImageUrl: () => true
     });
 
@@ -683,7 +664,6 @@ const TIMEOUT_REPLY = '해빛코치 답변이 오래 걸리고 있어요. 잠시
 function loadKakaoAiRouter({
     sendMessage,
     getChatSession = () => ({ sendMessage }),
-    checkAndLogHabits = async () => {},
     categoryHabits,
     geminiTimeouts,
     callbackPosts = [],
@@ -720,7 +700,6 @@ function loadKakaoAiRouter({
     return createKakaoRouter({
         db: {},
         getChatSession,
-        checkAndLogHabits,
         isAllowedImageUrl,
         geminiTimeouts,
         kakaoBotId
@@ -1146,44 +1125,6 @@ test('the accepted callback host is logged once, without the one-time address', 
     assert.doesNotMatch(infos.join('\n'), /one-time-token|\/v1\/reply/);
 });
 
-test('a habit log that never finishes does not hold up the callback acknowledgement or the inline answer', { timeout: 5000 }, async () => {
-    let habitLogCalls = 0;
-    const callbackPosts = [];
-    const router = loadKakaoAiRouter({
-        sendMessage: async () => ({ response: { text: () => 'AI' } }),
-        // Realtime Database 연결이 끊긴 동안의 set() 처럼 끝나지 않는다.
-        checkAndLogHabits: () => {
-            habitLogCalls += 1;
-            return new Promise(() => {});
-        },
-        callbackPosts
-    });
-    const body = (callbackUrl) => {
-        const kakaoBody = buildKakaoBody('!오늘 운동 뭐 할까');
-        if (callbackUrl) kakaoBody.userRequest.callbackUrl = callbackUrl;
-        return kakaoBody;
-    };
-
-    const inline = await postJsonToRouter(router, body());
-    assert.equal(inline.json.template.outputs[0].simpleText.text, 'AI');
-
-    const ack = await postJsonToRouter(router, body(KAKAO_CALLBACK_URL));
-    assert.equal(ack.json.useCallback, true);
-    await waitFor(() => callbackPosts.length > 0);
-    assert.equal(callbackPosts[0].payload.template.outputs[0].simpleText.text, 'AI');
-    assert.equal(habitLogCalls, 2);
-
-    // 기록이 실패해도 답은 가고 처리하지 않은 거부(unhandled rejection)가 남지 않는다.
-    const failing = loadKakaoAiRouter({
-        sendMessage: async () => ({ response: { text: () => 'AI' } }),
-        checkAndLogHabits: async () => {
-            throw new Error('RTDB unavailable');
-        }
-    });
-    const afterFailure = await postJsonToRouter(failing, body());
-    assert.equal(afterFailure.json.template.outputs[0].simpleText.text, 'AI');
-});
-
 // ── D6 카카오 스킬 요청 확인 ──
 // /api/chat 은 인증이 없다. user.id 가 없으면 모두 'kakao_user' 한 사람으로 합쳐졌고, 본문의 대화명으로
 // 옛 매핑(접두사 없는 user_mappings 키)을 찾아 같은 대화명을 쓴 다른 회원의 연결을 가져올 수 있었다.
@@ -1201,9 +1142,6 @@ function countingAiRouter(counts, options = {}) {
             counts.sessions.push(key);
             return { sendMessage: async () => ({ response: { text: () => 'AI' } }) };
         },
-        checkAndLogHabits: async () => {
-            counts.habitLogs += 1;
-        },
         ...options
     });
 }
@@ -1214,7 +1152,7 @@ function assertKakaoText(json) {
 }
 
 test('a Kakao request without user.id is refused instead of being merged into one shared kakao_user', async () => {
-    const counts = { sessions: [], habitLogs: 0 };
+    const counts = { sessions: [] };
     const router = countingAiRouter(counts, { kakaoBotId: '' });
 
     for (const user of [undefined, {}, { id: '' }, { id: '   ' }, { id: null }]) {
@@ -1232,11 +1170,10 @@ test('a Kakao request without user.id is refused instead of being merged into on
     assertKakaoText(empty.json);
 
     assert.deepEqual(counts.sessions, []);
-    assert.equal(counts.habitLogs, 0);
 });
 
 test('a user.id or bot.id that is not a string or number is refused instead of being turned into text', async () => {
-    const counts = { sessions: [], habitLogs: 0 };
+    const counts = { sessions: [] };
     const router = countingAiRouter(counts, { kakaoBotId: '' });
 
     // String() 으로 바꾸면 {} 는 '[object Object]' 라는 한 사람이 되고, ['kakao-user-1'] 은 그 회원의 id 가 된다.
@@ -1252,7 +1189,6 @@ test('a user.id or bot.id that is not a string or number is refused instead of b
     assert.equal(infinite.status, 400);
     assertKakaoText(infinite.json);
     assert.deepEqual(counts.sessions, []);
-    assert.equal(counts.habitLogs, 0);
 
     // 숫자 id 는 문자열로 받는다.
     const numeric = buildKakaoBody('!오늘 운동했어요');
@@ -1272,7 +1208,7 @@ test('a user.id or bot.id that is not a string or number is refused instead of b
 });
 
 test('with KAKAO_BOT_ID set, another bot.id gets 403 and the same bot.id passes', async () => {
-    const counts = { sessions: [], habitLogs: 0 };
+    const counts = { sessions: [] };
     const router = countingAiRouter(counts, { kakaoBotId: KAKAO_BOT_ID });
 
     for (const botId of ['other-bot', '', undefined]) {
@@ -1283,7 +1219,6 @@ test('with KAKAO_BOT_ID set, another bot.id gets 403 and the same bot.id passes'
         assert.doesNotMatch(JSON.stringify(response.json), new RegExp(KAKAO_BOT_ID));
     }
     assert.deepEqual(counts.sessions, []);
-    assert.equal(counts.habitLogs, 0);
 
     const allowed = await postJsonToRouter(router, botBody('!오늘 운동했어요', KAKAO_BOT_ID));
     assert.equal(allowed.status, 200);
@@ -1377,7 +1312,7 @@ test('a Kakao member whose nickname matches an old unprefixed mapping does not g
         '../modules/userMapping': userMapping,
         ...extra
     });
-    const counts = { sessions: [], habitLogs: 0 };
+    const counts = { sessions: [] };
     const router = countingAiRouter(counts, {
         kakaoBotId: '',
         commandMocks: {
@@ -1400,7 +1335,7 @@ test('a Kakao member whose nickname matches an old unprefixed mapping does not g
     const textOf = (response) => response.json.template.outputs[0].simpleText.text;
 
     const habits = await postJsonToRouter(router, body('!내습관'));
-    assert.match(textOf(habits), /김해빛님의 앱 계정 연결을 확인하지 못했어요/);
+    assert.match(textOf(habits), /김해빛님, 앱 계정을 연결하면 볼 수 있어요/);
 
     const register = await postJsonToRouter(router, body('!등록'));
     assert.match(textOf(register), /^계정 연결 안내/);

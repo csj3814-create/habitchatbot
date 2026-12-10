@@ -490,7 +490,8 @@ test('handleShare asks the user to link their account first', async () => {
     const result = await handleShare({ displayName: '테스트 사용자', userId: 'kakao-1' });
 
     assert.equal(result.type, 'text');
-    assert.match(result.text, /!연결 코드/);
+    assert.match(result.text, /앱 계정을 연결하면 볼 수 있어요/);
+    assert.match(result.text, /!연결 ABCD1234/);
 });
 
 test('handleShare sends the member to the app share card, not a rendered image', async () => {
@@ -534,8 +535,8 @@ test('handleHaebit asks the user to link their account first', async () => {
 
     const result = await handleHaebit({ displayName: '테스트 사용자', userId: 'kakao-1' });
 
-    assert.match(result, /연결을 확인하지 못했어요/);
-    assert.match(result, /!연결 코드/);
+    assert.match(result, /앱 계정을 연결하면 볼 수 있어요/);
+    assert.match(result, /!연결 ABCD1234/);
 });
 
 test('handleHaebit explains when no shareable record exists yet', async () => {
@@ -752,7 +753,7 @@ test('!이야기 points to the stories page', () => {
     const { handleHaebitStories } = require('../commands/staticVideos');
 
     assert.match(handleHaebitStories(), /해빛 가족/);
-    assert.match(handleHaebitStories(), /https:\/\/habitschool\.web\.app\/stories$/);
+    assert.match(handleHaebitStories(), /https:\/\/habitschool\.kr\/stories$/);
 });
 
 test('handleConnect returns a deep-link card for an unlinked user', async () => {
@@ -820,7 +821,10 @@ test('handleGuide explains the step-by-step participation flow', async () => {
     assert.doesNotMatch(result, /simple|심플/);
     assert.match(result, /첫 기록을 남기면 200P/);
     assert.match(result, /2\. 구글 로그인을 하세요/);
-    assert.match(result, /3\. 내 기록 탭에서 홈 화면에 앱 설치를 누르세요/);
+    // 처음 온 안드로이드 회원에게는 앱도 플레이 스토어를 먼저 권한다(2026-11-21). 아이폰·PC 는 웹 앱 설치다.
+    assert.match(result, /안드로이드로 처음 오셨으면 플레이 스토어/);
+    assert.match(result, /아이폰·PC는 내 기록 탭에서 홈 화면에 앱 설치/);
+    assert.match(result, /!명령어 - 전체 명령어 보기/);
     // 카카오 1:1 은 300자에서 자른다. 넘으면 명령어 목록이 잘려 나간다.
     assert.ok(result.length <= 300, `guide is ${result.length} chars`);
     assert.match(result, /4\. 매일의 식단 운동 마음을 기록하세요/);
@@ -945,6 +949,9 @@ test('handleRanking uses resolved labels instead of participant placeholders', a
     assert.match(result, /계정 routine/);
     assert.match(result, /ID uid-fall/);
     assert.doesNotMatch(result, /참여자 \d+/);
+    // 앱 갤러리 「이번 주 열심 학생」과 이름이 겹치지 않고, 왜 다른지 한 줄로 말한다.
+    assert.match(result, /^최근 7일 기록 순위 \(05\/28~06\/03\)/);
+    assert.match(result, /열심 학생·MVP는 포인트와 댓글·반응으로 세서/);
 });
 
 test('handleMyHabits uses resolved account labels for linked users with generic chat names', async () => {

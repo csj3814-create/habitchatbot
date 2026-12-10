@@ -95,7 +95,8 @@ async function registerUser(user, googleEmail, googleUid, options = {}) {
 
     await db.ref(`user_mappings/${key}`).set(record);
 
-    console.log(`[UserMapping] Registered: ${displayName} -> ${googleEmail} (uid: ${googleUid})`);
+    // 이메일과 uid 는 남기지 않는다.
+    console.log(`[UserMapping] Registered: ${displayName} (${record.linkSource})`);
 }
 
 async function getMapping(user) {

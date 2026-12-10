@@ -4,7 +4,7 @@
 
 const MEDITATION_VIDEO_URL = 'https://youtu.be/dcftmD1qVDs';
 const HAEBIT_INTRO_VIDEO_URL = 'https://youtu.be/kusU9zROdhc';
-const HAEBIT_STORIES_URL = 'https://habitschool.web.app/stories';
+const HAEBIT_STORIES_URL = 'https://habitschool.kr/stories';
 
 function handleMeditationVideo() {
     return [

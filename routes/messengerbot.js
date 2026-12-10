@@ -9,6 +9,7 @@ const config = require('../config');
 const { apiKeyAuth } = require('../utils/apiKeyAuth');
 const { buildStudentAddressPrompt } = require('../utils/addressing');
 const { createChatIdentity } = require('../utils/chatIdentity');
+const { describeMessageForLog } = require('../utils/logSafeMessage');
 const { sanitizeModelText } = require('../utils/gemini');
 const { renderCoachReply } = require('../utils/videoCatalog');
 const { handleToday } = require('../commands/today');
@@ -17,7 +18,7 @@ const { handleWeekly } = require('../commands/weekly');
 const { handleClassStatus } = require('../commands/classStatus');
 const { handleRanking } = require('../commands/ranking');
 const { handleBestRecords, resolveBestRecordsPeriod } = require('../commands/bestRecords');
-const { handleGuide, handleApp } = require('../commands/guide');
+const { handleGuide, handleCommandList, handleApp } = require('../commands/guide');
 const { handleDiet, handleExercise, handleMind } = require('../commands/categoryHabits');
 const { handleAddFriend, handleMyCode } = require('../commands/addFriend');
 const { handleGroupLink, buildGroupLinkGuideMessage } = require('../commands/groupLink');
@@ -145,19 +146,6 @@ function isLinkCommand(command) {
 }
 
 /**
- * Keep submitted link codes out of the logs.
- */
-function redactForLog(message) {
-    const { command } = normalizeCommand(message);
-
-    if (!isLinkCommand(command)) {
-        return message;
-    }
-
-    return `!${command.split(' ')[0]} <redacted>`;
-}
-
-/**
  * NOTE ON ROOM SCOPING — read before adding anything room-sensitive here.
  *
  * This endpoint cannot tell which chat room a message came from. MessengerBot R
@@ -203,7 +191,8 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
             room
         });
 
-        console.log(`[MessengerBot] Room: ${room}, Sender: ${sender}, Message: ${redactForLog(msg)}`);
+        // room 은 방 이름이 아니라 보낸 사람 대화명이라(위 설명) 따로 남기지 않는다.
+        console.log(`[MessengerBot] Sender: ${sender}, Message: ${describeMessageForLog(msg)}`);
 
         try {
             const { command, args, trimmed } = normalizeCommand(msg);
@@ -212,7 +201,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                 return res.json({ reply: await handleToday(getDisplayName(user)) });
             }
 
-            if (command === '내습관' || command === '기록') {
+            if (command === '내습관' || command === '기록' || command === '내기록') {
                 return res.json({ reply: await handleMyHabits(user, { sharedRoom: true }) });
             }
 
@@ -220,8 +209,13 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                 return res.json({ reply: await handleWeekly(user) });
             }
 
-            if (command === '클래스' || command === '현황') {
+            if (command === '클래스' || command === '현황' || command === '우리반') {
                 return res.json({ reply: await handleClassStatus(getDisplayName(user)) });
+            }
+
+            // 붙여 쓴 해제. 예전에는 명령으로 잡히지 않아 코치에게 갔고, 연결은 그대로 남았다.
+            if (command === '연결해제' || command === '등록해제') {
+                return res.json({ reply: await handleGroupLink(user, '해제') });
             }
 
             if (isLinkCommand(command)) {
@@ -279,11 +273,15 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                 return res.json({ reply: await handleApp() });
             }
 
-            if (command === '도움말' || command === '명령어') {
+            if (command === '도움말') {
                 return res.json({ reply: await handleGuide(getDisplayName(user)) });
             }
 
-            if (command === '순위' || command === '주간순위') {
+            if (command === '명령어') {
+                return res.json({ reply: await handleCommandList() });
+            }
+
+            if (command === '순위' || command === '주간순위' || command === '랭킹') {
                 return res.json({ reply: await handleRanking() });
             }
 

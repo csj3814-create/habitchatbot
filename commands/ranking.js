@@ -47,7 +47,9 @@ async function handleRanking() {
     const startMD = weekStart.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' }).substring(5).replace('-', '/');
     const endMD = todayStr.substring(5).replace('-', '/');
 
-    let msg = `이번 주 순위 (${startMD}~${endMD})\n`;
+    // 앱 갤러리의 「이번 주 열심 학생」·「이번 달 MVP」와 이름·점수가 헷갈린다. 앱은 활동 포인트에 댓글·반응을
+    // 더해 세고(habitschool js/app-core.js mvpScoreFromPoints), 여기는 기록한 날만 센다.
+    let msg = `최근 7일 기록 순위 (${startMD}~${endMD})\n`;
     msg += `──────────\n`;
 
     visibleEntries.forEach((entry, index) => {
@@ -65,7 +67,8 @@ async function handleRanking() {
 
     msg += `──────────\n`;
     msg += `${sorted.length}명 참여 | 평균 ${avgScore}점\n`;
-    msg += `(식단×1 | 운동×1.5 | 마음×1)\n\n`;
+    msg += `기록한 날로 세요 (식단×1 | 운동×1.5 | 마음×1)\n`;
+    msg += `앱 갤러리의 열심 학생·MVP는 포인트와 댓글·반응으로 세서 순위가 다를 수 있어요.\n\n`;
     msg += `!내습관 으로 내 기록도 확인해 보세요.`;
 
     return msg;

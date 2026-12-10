@@ -43,7 +43,7 @@ async function findShareableRecord(user) {
     const record = await getLatestShareableRecord(mapping.googleUid);
     if (!record) {
         return {
-            error: '공유할 하루 기록을 아직 찾지 못했어요.\n오늘 식단, 운동, 마음 기록 중 하나 이상 남긴 뒤 !해빛 또는 !하루영상 을 다시 입력해 주세요.'
+            error: '공유할 하루 기록을 아직 찾지 못했어요.\n오늘 식단, 운동, 마음 기록 중 하나 이상 남긴 뒤 !해빛기록 또는 !해빛영상 을 다시 입력해 주세요.'
         };
     }
 

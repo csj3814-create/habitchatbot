@@ -241,8 +241,7 @@ test('messengerbot answers a bare !연결 with a guide and hands coded link comm
         },
         getChatSession() {
             throw new Error('getChatSession should not be called for blocked commands');
-        },
-        checkAndLogHabits: async () => {}
+        }
     });
 
     // `!연결` with no code must never emit a magic link into a shared room:
@@ -303,7 +302,86 @@ test('messengerbot never logs a submitted link code', async () => {
     for (const line of logged) {
         assert.doesNotMatch(line, /SECRET12/);
     }
-    assert.ok(logged.some((line) => line.includes('<redacted>')));
+    assert.ok(logged.some((line) => line.includes('!연결 (+8 chars)')));
+});
+
+test('messengerbot logs which command was used but never the words that follow it', async () => {
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    const router = createMessengerbotRouter({
+        getChatSession: () => ({ sendMessage: async () => ({ response: { text: () => 'AI' } }) })
+    });
+
+    const logged = [];
+    const originalLog = console.log;
+    console.log = (...args) => logged.push(args.join(' '));
+    try {
+        for (const msg of ['!내습관', '!친구 QWE789', '!당뇨약 먹는데 혈당 210 나왔어요', '!연결ZXCV5678', '!운동 무릎 수술했는데 해도 되나요']) {
+            await postJsonToRouter(router, { room: '해빛회원', msg, sender: '해빛회원', isGroupChat: false });
+        }
+    } finally {
+        console.log = originalLog;
+    }
+
+    const received = logged.filter((line) => line.includes('Message:')).map((line) => line.split('Message: ')[1]);
+    assert.deepEqual(received, ['!내습관', '!친구 (+6 chars)', 'free text (19 chars)', 'free text (10 chars)', '!운동 (+15 chars)']);
+    assert.doesNotMatch(logged.join('\n'), /당뇨|210|QWE789|ZXCV5678|무릎/);
+});
+
+test('every command !명령어 lists, and every alias, is answered without asking Gemini', async () => {
+    const guide = require('../commands/guide');
+    const { COMMAND_NAMES } = require('../utils/logSafeMessage');
+    const { resolveBestRecordsPeriod } = require('../commands/bestRecords');
+    const mocks = buildRouterMocks();
+    Object.assign(mocks['../commands/guide'], { handleCommandList: guide.handleCommandList });
+    mocks['../commands/bestRecords'].resolveBestRecordsPeriod = resolveBestRecordsPeriod;
+    mocks['../commands/staticVideos'] = require('../commands/staticVideos');
+    mocks['../commands/changelog'] = { handleChangelog: async () => 'CHANGELOG' };
+    mocks['../commands/hbt'] = { ...require('../commands/hbt'), handleHbt: async () => 'HBT' };
+    const { createMessengerbotRouter } = loadWithMocks(path.join(__dirname, '..', 'routes', 'messengerbot.js'), mocks);
+    const asked = [];
+    const router = createMessengerbotRouter({
+        getChatSession: () => {
+            asked.push('session');
+            return { sendMessage: async () => ({ response: { text: () => 'AI' } }) };
+        },
+        senderLimit: { max: 1000 }
+    });
+    const send = (msg) => postJsonToRouter(router, { room: 'r', msg, sender: '회원', isGroupChat: false });
+
+    const list = (await send('!명령어')).json.reply;
+    const listed = [...list.split('궁금한 것은')[0].matchAll(/!([가-힣A-Za-z]+)/g)].map((match) => match[1]);
+    for (const name of ['HBT', '업데이트', '순위', '식단', '연결', '명상', '지난달베스트']) {
+        assert.ok(listed.includes(name), `!명령어 should list !${name}`);
+    }
+    // 카톡은 500자쯤에서 「전체보기」로 접는다.
+    assert.ok(list.length <= 480, `command list is ${list.length} chars`);
+
+    for (const name of new Set([...listed, ...COMMAND_NAMES])) {
+        const response = await send(`!${name}`);
+        assert.equal(response.status, 200);
+        assert.deepEqual(asked, [], `!${name} went to Gemini`);
+        assert.notEqual(response.json.reply, 'AI');
+    }
+});
+
+test('!연결해제 written as one word unlinks instead of going to the coach', async () => {
+    const mocks = buildRouterMocks();
+    const calls = [];
+    mocks['../commands/groupLink'].handleGroupLink = async (user, args) => {
+        calls.push(args);
+        return 'UNLINKED';
+    };
+    const { createMessengerbotRouter } = loadWithMocks(path.join(__dirname, '..', 'routes', 'messengerbot.js'), mocks);
+    const router = createMessengerbotRouter({ getChatSession: () => { throw new Error('must not reach Gemini'); } });
+
+    for (const msg of ['!연결해제', '!등록해제', '!연결 해제']) {
+        const response = await postJsonToRouter(router, { room: 'r', msg, sender: '회원', isGroupChat: false });
+        assert.equal(response.json.reply, 'UNLINKED');
+    }
+    assert.deepEqual(calls, ['해제', '해제', '해제']);
 });
 
 test('messengerbot freeform prompt uses student honorific guidance', async () => {
@@ -393,8 +471,7 @@ test('messengerbot freeform prompt uses student honorific guidance', async () =>
                     };
                 }
             };
-        },
-        checkAndLogHabits: async () => {}
+        }
     });
 
     const response = await postJsonToRouter(router, {
@@ -847,8 +924,7 @@ test('messengerbot share command replies with the app share-card link only', asy
         },
         getChatSession() {
             throw new Error('getChatSession should not be called for share command');
-        },
-        checkAndLogHabits: async () => {}
+        }
     });
 
     const response = await postJsonToRouter(router, {
@@ -933,9 +1009,6 @@ test('messengerbot routes static video links and haebit record alias without Gem
         },
         getChatSession() {
             throw new Error('getChatSession should not be called for static video or haebit commands');
-        },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for static video or haebit commands');
         }
     });
 
@@ -967,7 +1040,7 @@ test('messengerbot routes static video links and haebit record alias without Gem
     });
 
     assert.equal(storiesResponse.status, 200);
-    assert.match(storiesResponse.json.reply, /https:\/\/habitschool\.web\.app\/stories$/);
+    assert.match(storiesResponse.json.reply, /https:\/\/habitschool\.kr\/stories$/);
 
     const recordResponse = await postJsonToRouter(router, {
         room: 'open-chat',
@@ -1068,9 +1141,6 @@ test('messengerbot routes scheduled best-record commands without Gemini', async 
         },
         getChatSession() {
             throw new Error('getChatSession should not be called for scheduled best commands');
-        },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for scheduled best commands');
         }
     });
 
@@ -1168,9 +1238,6 @@ test('messengerbot routes YouTube recommendation commands without Gemini', async
         },
         getChatSession() {
             throw new Error('getChatSession should not be called for YouTube recommendation commands');
-        },
-        checkAndLogHabits: async () => {
-            throw new Error('checkAndLogHabits should not be called for YouTube recommendation commands');
         }
     });
 
