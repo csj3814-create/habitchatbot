@@ -1130,13 +1130,13 @@ KST 01–07시에는 self-ping과 GitHub Actions keepalive가 둘 다 쉬기 때
 - 배포 뒤 할 일(사용자):
   - [x] MessengerBot 키 교체(Render). 2026-12-10 실제 서버에 빈 요청으로 확인: 저장소 히스토리에 있던 옛 키 3개 모두 401. 히스토리에 다른 비밀 값은 없음(Gemini 키·서비스 계정 키 없음, AIza 값 하나는 공개용 Firebase 웹 설정).
   - [x] 폰: 새 키로 단톡방 `!안내` 답이 오는 것을 사용자가 확인(2026-12-10). 새 회원 환영 답장은 아직 보지 못함(아래 항목).
-  - [ ] Render 로그 `[Kakao] KAKAO_BOT_ID is not set; incoming bot.id="..."`(프로세스당 서로 다른 값 3개까지)에서 값을 카카오 i 오픈빌더의 봇 ID와 맞춰 본 뒤 따옴표 없이 `KAKAO_BOT_ID` 로 넣고 다시 배포. 넣은 뒤 카카오 답이 403으로 막히면 변수를 지우고 로그를 다시 본다.
+  - [x] 카카오 1:1 채널은 쓰지 않기로(2026-12-10 사용자 결정). `KAKAO_BOT_ID` 는 넣지 않는다. 브랜치 retire-kakao-direct: 단톡방 `!내습관` 의 1:1 안내를 「앱에서」로, `KAKAO_BOT_ID` 가 없으면 `/api/chat` 을 열지 않음(인증 없이 Gemini 를 부를 수 있던 주소), 쓰지 않게 된 bot.id 로그와 `buildDirectChatOnlyMessage` 삭제. 카카오 경로 코드는 남겨 둔다. 앱 쪽 「1:1 채팅으로 연결하기」는 앱 전달사항 6번.
     - 채널은 「해빛스쿨 습관학교」(`config.KAKAO_CHANNEL_URL`). 2026-12-10 사용자가 채널에 메시지를 보냈지만 Render 로그에 카카오 줄이 없다. 우리 봇에서 온 요청이면 `bot.id` 줄이 꼭 남으므로, 요청이 서버에 오지 않는 것으로 본다.
     - 예전에는 됐다: 2026-04-09 에 실제 응답을 확인했고, 8월 15일에 단톡방 연결로 옮겨진 카카오 연결 흔적이 1건 있다. 그 뒤 흔적은 없다.
     - 영향: 단톡방 코드 연결(주 경로)은 정상. 답이 없는 곳으로 보내는 안내는 둘이다 — 단톡방 `!내습관` 의 「해빛코치 1:1의 !내습관」 문구(`commands/myHabits.js`)와 앱 프로필의 「1:1 채팅으로 연결하기」(앱 저장소).
-    - 다시 연결하면: 스킬 URL `https://habitchatbot.onrender.com/api/chat`, 그다음 `KAKAO_BOT_ID`. 카카오 요청은 카카오 서버 IP 로 묶여 오므로 1:1 사용자가 늘면 IP당 분당 30 을 나눠 쓴다. 그때 `user.id` 별로 세는 것을 검토한다.
+    - 다시 쓰기로 하면: 챗봇 관리자센터에서 스킬 URL `https://habitchatbot.onrender.com/api/chat` 와 채널 연결을 확인하고 `KAKAO_BOT_ID` 를 넣는다. 카카오 요청은 카카오 서버 IP 로 묶여 오므로 1:1 사용자가 늘면 IP당 분당 30 을 나눠 쓴다. 그때 `user.id` 별로 세는 것을 검토한다.
   - [x] `req.ip` 가 Render 내부 주소(10.x)로 찍히던 문제(브랜치 fix-client-ip). 같은 기기에서 보낸 요청의 남은 횟수가 28→27→29 로 오르내려, IP당 제한을 내부 주소별로 세고 있었다. `trust proxy` 를 1 에서 `utils/trustedProxies.js` 의 함수로 바꿨다. 내부망·Cloudflare 주소를 뒤에서 세 단계까지만 건너뛴다. 처음에는 목록에 있으면 끝까지 건너뛰어, Cloudflare Workers 에서 보내면 가짜 주소로 제한을 피할 수 있었다(검토에서 찾아 고침).
-    - [ ] 배포 뒤: 같은 기기에서 `/api/` 로 연달아 보내 `RateLimit-Remaining` 이 차례로 줄고, 가짜 `X-Forwarded-For` 를 넣어도 이어서 줄어드는지. 모두가 한 칸에 묶여도 그렇게 보이므로, 틀린 키 요청 로그(`Invalid API key attempt from IP`)의 주소가 10.x 나 Cloudflare 가 아닌 공인 IP 인지도 본다.
+    - [x] 배포 뒤 확인(2026-12-10, d875819): 같은 기기의 요청이 29→22 로 차례대로 줄고, 가짜 `X-Forwarded-For` 를 바꿔 넣어도 22→16 으로 이어서 줄었다. 남은 것: 틀린 키 요청 로그(`Invalid API key attempt from IP`, 12-10 20:28)의 주소가 공인 IP 인지 사용자가 Render 로그에서 본다(모두가 한 칸에 묶인 경우와 구분).
   - [ ] 실제 방에서: 새 회원 환영 답장(앱 주소·「사용법이 궁금하면 !안내」), 밤 !오늘 의 카톡 미리보기. 앱 주소가 유튜브 링크보다 먼저 나와 미리보기 카드가 유튜브 영상에서 habitschool.kr 로 바뀔 수 있다. 유튜브 미리보기가 중요하면 자리를 다시 정한다.
   - [x] retention 로그 확인(2026-12-10): `Checked 12 linked app accounts, 0 deleted from the app; removed 0 chat links and 0 share tokens.`
   - [ ] (선택) 병합 뒤 Actions 에서 Update Video Catalog 를 한 번 수동 실행해 통과하는지(카탈로그가 최신이라 "No catalog changes." 예상). 다음 월요일 정기 실행의 Commit 단계도 한 번 본다.
