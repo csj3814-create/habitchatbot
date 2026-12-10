@@ -28,6 +28,16 @@ test('today is done when either the points or lastLogDate say so, and the streak
     const backFilled = describeTodayStatus({ lastLogDate: TODAY, currentStreak: 1 }, [...PAST, day(TODAY)], TODAY);
     assert.deepEqual([backFilled.done, backFilled.streak], [true, 5]);
 
+    // 기록은 30건만 읽는다. 그보다 긴 연속은 기록마다 적힌 값(그날로 끝나는 연속)으로 잇는다.
+    const dates = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, 11 + i)).toISOString().slice(0, 10));
+    const long = dates.map((date, i) => day(date, undefined, { currentStreak: 41 + i }));
+    long[29].currentStreak = 1; // 오늘(12-10)을 먼저 적고 어제를 나중에 적은 회원
+    const beyond = describeTodayStatus({ lastLogDate: TODAY, currentStreak: 1 }, long, TODAY);
+    assert.deepEqual([beyond.streak, beyond.next], [70, null]);
+    // 읽은 기록 안에서 끊겼으면 적힌 값이 커도 센 만큼만이다.
+    const gap = long.filter((_, i) => i !== 24);
+    assert.equal(describeTodayStatus({ lastLogDate: TODAY, currentStreak: 1 }, gap, TODAY).streak, 5);
+
     // 앱을 열기만 해서 저장된 오늘 걸음 문서는 기록이 아니다. 날짜가 아닌 값도 오늘로 보지 않는다.
     const opened = describeTodayStatus({ lastLogDate: 'unknown', currentStreak: 4 }, [...PAST, { date: TODAY, steps: { count: 900 } }], TODAY);
     assert.deepEqual([opened.done, opened.streak], [false, 0]);
@@ -151,6 +161,21 @@ test('the room never learns today\'s points of a member who hides points, or of 
 
     const bonus = await withSettings({ hidePoints: true }, { milestones: { streak3: { achieved: true, bonusClaimed: false } } });
     assert.equal(lastLines(bonus, 1)[0], '받을 보너스 1개가 있어요. 앱 내 기록 탭의 「나의 마일스톤」에서 눌러 받으세요.');
+
+    // 최근 글의 공유를 취소하면 그 기록에는 그때 설정이 남는다. 보너스와 포인트는 회원 설정을 따른다.
+    const unshared = (hidePoints) => ({ hideDiet: true, hideExercise: true, hideMind: true, hidePoints });
+    const claimable = { streak3: { achieved: true, bonusClaimed: false } };
+    const canceled = [...PAST.slice(0, 3), { ...PAST[3], shareSettings: unshared(false) }];
+    const stillHidden = await loadMyHabits({
+        lastLogDate: '2026-12-09', currentStreak: 4, milestones: claimable, settings: { shareSettings: { hidePoints: true } }
+    }, canceled)({ sharedRoom: true });
+    assert.match(lastLines(stillHidden, 1)[0], /^받을 보너스 1개가 있어요/);
+    const open = { lastLogDate: TODAY, currentStreak: 5, settings: { shareSettings: { hidePoints: false } } };
+    const shown = await loadMyHabits(open, [...PAST.slice(0, 3), { ...PAST[3], shareSettings: unshared(true) }, day(TODAY)])({ sharedRoom: true });
+    assert.equal(lastLines(shown, 1)[0], '오늘 식단 +20P · 운동 +30P · 마음 +20P 더 받을 수 있어요.');
+    // 오늘 글만 공유를 취소했으면 오늘 무엇을 했는지 짐작할 수 있는 줄을 빼고 답한다.
+    const todayCanceled = await loadMyHabits(open, [...PAST, day(TODAY, undefined, { shareSettings: unshared(false) })])({ sharedRoom: true });
+    assert.doesNotMatch(todayCanceled, /더 받을 수/);
 
     // 회원 설정이 없던 때에 숨긴 회원: 설정은 지난 기록에만 있고, 오늘은 자동 저장이라 설정이 없거나 아직 기록이 없다.
     const hidEarlier = PAST.map((record) => ({ ...record, shareSettings: { hidePoints: true } }));

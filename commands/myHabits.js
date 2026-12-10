@@ -40,7 +40,8 @@ const {
     progressBar,
     resolveStreak,
     resolveProfileToday,
-    describeTodayStatus
+    describeTodayStatus,
+    findLatestRecordWithSettings
 } = require('../modules/statsHelpers');
 
 const SHARED_ROOM_METRICS_HINT = '체중·혈당은 앱에서 볼 수 있어요.';
@@ -56,9 +57,9 @@ function buildTodayLines(profile, records, today, { sharedRoom, latestWithSettin
     const { done, streak, next, claimable, remaining, todayRecord } = describeTodayStatus(profile, records, today);
     // 앱은 회원이 포인트를 숨기면 갤러리에서 그날 포인트를 뺀다. 남은 포인트는 받은 포인트를 뒤집은 값이라
     // 같이 가리고, 숨긴 분야도 뺀다. 왜 빠졌는지는 쓰지 않는다(다 받은 분야와 똑같이 보이게).
-    // 오늘 기록이 아직 없거나 자동 저장돼 공개 설정이 없으면, 설정이 있는 가장 최근 기록을 본다.
-    const settingsRecord = todayRecord?.shareSettings ? todayRecord : latestWithSettings;
-    const hides = (key) => sharedRoom && hidesInSharedRoom(settingsRecord, profile, key);
+    // 보너스와 포인트는 계정의 것이라 회원 설정을 먼저 본다. 회원 설정이 없으면 설정이 있는 가장 최근 기록을 본다.
+    const accountRecord = profile?.settings?.shareSettings ? null : latestWithSettings;
+    const hides = (key, record = accountRecord) => sharedRoom && hidesInSharedRoom(record, profile, key);
     const lines = [];
 
     if (done) {
@@ -78,7 +79,9 @@ function buildTodayLines(profile, records, today, { sharedRoom, latestWithSettin
         const amount = hides('hidePoints') ? '' : `(${sum}P)`;
         lines.push(`받을 보너스 ${claimable.length}개${amount}가 있어요. 앱 내 기록 탭의 「나의 마일스톤」에서 눌러 받으세요.`);
     } else if (remaining.length > 0 && !hides('hidePoints')) {
-        const open = remaining.filter(({ category }) => !hides(CATEGORY_HIDE_KEYS[category]));
+        // 남은 포인트는 오늘 기록에서 나온다. 오늘 글만 공유를 취소했으면 그 선택을 지킨다.
+        const source = todayRecord.shareSettings ? todayRecord : accountRecord;
+        const open = remaining.filter(({ category }) => !hides(CATEGORY_HIDE_KEYS[category], source));
         if (open.length > 0) {
             lines.push(`오늘 ${open.map(({ category, points }) => `${CATEGORY_LABELS[category]} +${points}P`).join(' · ')} 더 받을 수 있어요.`);
         }
@@ -105,8 +108,7 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     // 이름 숨김은 순위와 같은 규칙(회원 설정, 없으면 공개 설정이 있는 최신 기록)으로 본다.
     // Health Connect·체중 자동 저장 문서는 shareSettings 없이 저장되므로 건너뛴다(buildLeaderboardFromRecords).
     // 회원 문서를 못 읽거나 없으면 보낸 사람의 대화명을 그대로 쓴다 — 방에 이미 보이는 이름이다.
-    const latestWithSettings = [...records].reverse()
-        .find((record) => record.shareSettings && typeof record.shareSettings === 'object');
+    const latestWithSettings = findLatestRecordWithSettings(records);
     const labels = await loadLeaderboardLabels([{
         uid: mapping.googleUid,
         displayName,

@@ -5,15 +5,37 @@
  */
 
 const admin = require('firebase-admin');
-const { initAppFirebase } = require('../modules/appFirebase');
+const { initAppFirebase, getUserRecords } = require('../modules/appFirebase');
+const { findLatestRecordWithSettings } = require('../modules/statsHelpers');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
+const { hidesIdentity } = require('../modules/leaderboardLabels');
 const { buildHabitsSchoolInviteUrl } = require('../utils/appLinks');
 
 const CODE_REGEX = /^[A-Z0-9]{6}$/i;
 const FRIEND_REQUEST_TTL_DAYS = 3;
+
+// 친구 문서와 앱 알림에 적는 이름. 두 사람만 본다.
 function getUserLabel(userData, fallback = '친구') {
     return userData?.customDisplayName || userData?.displayName || fallback;
+}
+
+/**
+ * 방에 답할 때 상대를 부르는 말. 이름을 숨긴 회원은 순위와 같은 기준으로 이름을 쓰지 않는다.
+ * 「○○님」과 「그 회원」은 뒤에 붙는 조사가 같다(과·에게·이·의).
+ */
+async function describeTargetInRoom(uid, userData) {
+    try {
+        const entry = {};
+        if (!userData?.settings?.shareSettings) {
+            const latest = findLatestRecordWithSettings(await getUserRecords(uid, 30));
+            entry.latestRecordHidesIdentity = latest?.shareSettings.hideIdentity === true;
+        }
+        return hidesIdentity(userData, entry) ? '그 회원' : `${getUserLabel(userData)}님`;
+    } catch (error) {
+        console.warn('[addFriend] Could not check whether the name is hidden:', error.message);
+        return '그 회원';
+    }
 }
 
 function buildFriendshipId(uidA, uidB) {
@@ -295,23 +317,25 @@ async function handleAddFriend(user, args) {
             };
         });
 
+        const target = await describeTargetInRoom(targetUid, targetData);
+
         switch (outcome.status) {
         case 'already_friends':
-            return `${targetName}님과는 이미 친구예요.\n현재 친구 ${outcome.friendCount}명`;
+            return `${target}과는 이미 친구예요.\n현재 친구 ${outcome.friendCount}명`;
         case 'mutual_accept':
-            return `${outcome.friendName}님과 친구가 됐어요!\n서로 코드를 입력해서 바로 연결됐어요.\n\n앱 갤러리와 소셜 챌린지에서 함께 볼 수 있어요.`;
+            return `${target}과 친구가 됐어요!\n서로 코드를 입력해서 바로 연결됐어요.\n\n앱 갤러리와 소셜 챌린지에서 함께 볼 수 있어요.`;
         case 'pending_created':
-            return `${outcome.friendName}님에게 친구 요청을 보냈어요.\n\n${outcome.friendName}님이 !친구 ${outcome.myCode} 를 입력하면 바로 친구가 돼요.\n앱에서 수락해도 완료돼요. (${FRIEND_REQUEST_TTL_DAYS}일 유효)`;
+            return `${target}에게 친구 요청을 보냈어요.\n\n${target}이 !친구 ${outcome.myCode} 를 입력하면 바로 친구가 돼요.\n앱에서 수락해도 완료돼요. (${FRIEND_REQUEST_TTL_DAYS}일 유효)`;
         case 'pending_exists':
-            return `${outcome.friendName}님에게 이미 요청을 보냈어요.\n\n${outcome.friendName}님이 !친구 ${outcome.myCode} 를 입력하면 바로 친구가 돼요.\n앱에서 수락해도 완료돼요. (${FRIEND_REQUEST_TTL_DAYS}일 유효)`;
+            return `${target}에게 이미 요청을 보냈어요.\n\n${target}이 !친구 ${outcome.myCode} 를 입력하면 바로 친구가 돼요.\n앱에서 수락해도 완료돼요. (${FRIEND_REQUEST_TTL_DAYS}일 유효)`;
         case 'other_pending':
-            return `${outcome.friendName}님과의 친구 요청이 이미 진행 중이에요.\n해빛스쿨 앱에서 현재 상태를 확인해 주세요.`;
+            return `${target}과의 친구 요청이 이미 진행 중이에요.\n해빛스쿨 앱에서 현재 상태를 확인해 주세요.`;
         case 'my_code_missing':
             return '내 친구 코드가 아직 준비되지 않았어요.\n해빛스쿨 앱에 다시 접속한 뒤 !내코드를 다시 확인해 주세요.';
         case 'missing_me':
             return '내 앱 계정 정보를 찾을 수 없어요.';
         case 'missing_target':
-            return `${targetName}님의 앱 계정 정보를 찾을 수 없어요.`;
+            return `${target}의 앱 계정 정보를 찾을 수 없어요.`;
         default:
             return '친구 연결 중 예상하지 못한 문제가 발생했어요. 잠시 후 다시 시도해 주세요.';
         }

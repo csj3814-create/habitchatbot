@@ -442,6 +442,51 @@ test('handleAddFriend repairs a friendship that only the two friend lists know, 
     assert.match(reply, /이미 친구예요\.\n현재 친구 1명/);
 });
 
+test('!친구 does not name a member who hides their name, but the app still gets it', async () => {
+    const ask = async (targetData, getUserRecords, friendshipData = null) => {
+        const db = createFakeFriendDb({
+            myUid: 'me',
+            myData: { referralCode: 'ME0001', displayName: '나', friends: [] },
+            targetUid: 'target',
+            targetData: { referralCode: 'ABC123', displayName: '홍길동', friends: [], ...targetData },
+            friendshipData
+        });
+        const { handleAddFriend } = loadWithMocks(path.join(__dirname, '..', 'commands', 'addFriend.js'), {
+            'firebase-admin': adminMock,
+            '../modules/appFirebase': { initAppFirebase: () => db, getUserRecords },
+            '../modules/userMapping': {
+                getMapping: async () => ({ googleUid: 'me' }),
+                getDisplayName: (user) => user.displayName
+            }
+        });
+        return { reply: await handleAddFriend({ displayName: '보내는 사람' }, 'ABC123'), db };
+    };
+    const notRead = async () => { throw new Error('must not read records'); };
+    const records = (hideIdentity) => async () => [
+        { date: '2026-12-08', shareSettings: { hideIdentity } },
+        { date: '2026-12-09', steps: { count: 900 } }
+    ];
+    const setting = (hideIdentity) => ({ settings: { shareSettings: { hideIdentity } } });
+
+    const hidden = await ask(setting(true), notRead);
+    assert.match(hidden.reply, /^그 회원에게 친구 요청을 보냈어요\.\n\n그 회원이 !친구 ME0001 를 입력하면/);
+    assert.doesNotMatch(hidden.reply, /홍길동/);
+    assert.equal(findWrite(hidden.db.writes, 'friendships/me__target').data.userNames.target, '홍길동');
+
+    const pendingForMe = { status: 'pending', requesterUid: 'target', pendingForUid: 'me', expiresAt: { toMillis: () => Date.now() + 60000 } };
+    for (const friendshipData of [pendingForMe, { status: 'active' }]) {
+        const { reply } = await ask(setting(true), notRead, friendshipData);
+        assert.match(reply, /^그 회원과/);
+        assert.doesNotMatch(reply, /홍길동/);
+    }
+
+    assert.match((await ask(setting(false), notRead)).reply, /^홍길동님에게 친구 요청을 보냈어요/);
+    // 회원 설정이 없으면 순위처럼 설정이 적힌 최근 기록을 본다. 그것도 못 읽으면 이름을 쓰지 않는다.
+    assert.match((await ask({}, records(false))).reply, /^홍길동님에게/);
+    assert.match((await ask({}, records(true))).reply, /^그 회원에게/);
+    assert.match((await ask({}, async () => { throw new Error('unavailable'); })).reply, /^그 회원에게/);
+});
+
 test('handleAddFriend completes the friendship when both sides requested it', async () => {
     // The target already asked for this pairing, so `pendingForUid` is me. Both
     // members had to type the other's code, so nothing should be left for the app.
@@ -1014,7 +1059,7 @@ test('handleRanking uses resolved labels instead of participant placeholders', a
     assert.doesNotMatch(result, /참여자 \d+/);
     // 앱 갤러리 「이번 주 열심 학생」과 이름이 겹치지 않고, 왜 다른지 한 줄로 말한다.
     assert.match(result, /^최근 7일 기록 순위 \(05\/28~06\/03\)/);
-    assert.match(result, /열심 학생·MVP는 포인트와 댓글·반응으로 세서/);
+    assert.match(result, /열심 학생\(갤러리\)·MVP\(내 기록\)는 포인트와 댓글·반응으로 세서/);
 });
 
 test('handleMyHabits uses resolved account labels for linked users with generic chat names', async () => {

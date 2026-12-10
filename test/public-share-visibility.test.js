@@ -180,6 +180,26 @@ function loadAppFirebaseWithFakes({ records = [], profile = null, held = false, 
 const TOKENS = { tok12345: { googleUid: UID, recordDate: '2026-12-02', createdAt: '2026-12-02T10:00:00.000Z' } };
 const RECORDS = [sharedRecord('2026-12-01'), sharedRecord('2026-12-02')];
 
+test('the share page counts no points for a hidden category, like the app gallery', () => {
+    const record = {
+        userId: UID,
+        date: '2026-12-02',
+        awardedPoints: { dietPoints: 10, exercisePoints: 30, mindPoints: 20 },
+        shareSettings: { hideExercise: true, hideMind: true }
+    };
+    assert.equal(buildHaebitSharePayloadFromRecord(UID, record, {}).points, 10);
+    assert.equal(buildHaebitSharePayloadFromRecord(UID, { ...record, shareSettings: {} }, {}).points, 60);
+
+    // 옛 기록은 포인트 대신 표시만 있다.
+    const flags = { ...record, awardedPoints: { diet: true, exercise: true, mind: true } };
+    assert.equal(buildHaebitSharePayloadFromRecord(UID, flags, {}).points, 10);
+
+    // 숨긴 워치 운동의 포인트만 있는 날은 공유할 것이 없다.
+    const watchOnly = { ...record, awardedPoints: { exercisePoints: 10 } };
+    assert.equal(isShareableRecord(watchOnly), false);
+    assert.equal(isShareableRecord({ ...watchOnly, shareSettings: {} }), true);
+});
+
 test('without member settings the share page shows what the record allowed', async (t) => {
     const { appFirebase, restore } = loadAppFirebaseWithFakes({
         records: RECORDS,

@@ -261,28 +261,31 @@ function progressBar(count, total = 7, barLength = 7) {
  * 연속 기록 일수(스트릭) 계산
  * 오늘 기록이 있으면 오늘부터, 없으면 어제부터 역산
  * 기록한 날(isActiveLog)만 센다. 앱을 열기만 해서 자동 저장된 걸음 문서가 연속을 잇지 않게.
+ * 읽은 기록(최근 30건)의 끝까지 이어지면 그 앞은 세지 못한다. 앱은 기록마다 그날로 끝나는 연속을
+ * 적어 두므로(daily_logs.currentStreak, habitschool functions/runtime.js awardPoints) 그 값으로 잇는다.
  * @param {Array} records - date 필드를 포함한 기록 배열
  * @returns {number} 연속 달성 일수
  */
 function calculateStreak(records, todayStr = getKstDateStr()) {
     if (!records || records.length === 0) return 0;
 
-    const recordDates = new Set(records.filter(isActiveLog).map(r => r.date));
+    const recordDates = new Map(records.filter(isActiveLog).map(r => [r.date, r]));
+    const oldestDate = records.reduce((oldest, r) => (r?.date && (!oldest || r.date < oldest) ? r.date : oldest), '');
 
     // 오늘 기록이 없으면 어제부터 체크 (아직 기록 전인 경우 스트릭 유지)
     const startOffset = recordDates.has(todayStr) ? 0 : 1;
     let streak = 0;
+    let stored = 0;
 
     for (let i = startOffset; i < 365; i++) {
         const d = new Date(todayStr + 'T12:00:00+09:00');
         d.setDate(d.getDate() - i);
         const dateStr = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Seoul' });
 
-        if (recordDates.has(dateStr)) {
-            streak++;
-        } else {
-            break;
-        }
+        if (!recordDates.has(dateStr)) break;
+        stored = Math.max(stored, streak + Math.floor(Number(recordDates.get(dateStr).currentStreak) || 0));
+        streak++;
+        if (dateStr === oldestDate) return Math.max(streak, stored);
     }
 
     return streak;
@@ -299,8 +302,7 @@ function calculateStreak(records, todayStr = getKstDateStr()) {
  * 과 같음). 언제 기록했는지 모르는 값을 살아 있다고 볼 근거가 없다. 문서가 없는 회원은 빈
  * 문서({})로 넘긴다.
  *
- * 회원 문서를 못 읽었을 때(profile 이 null)만 최근 기록으로 직접 센다. 이때는 읽어 온
- * 기록 수가 상한이다.
+ * 회원 문서를 못 읽었을 때(profile 이 null)만 최근 기록으로 직접 센다(calculateStreak).
  */
 function resolveStreak(profile, records, todayStr = getKstDateStr()) {
     if (!profile || typeof profile !== 'object') {
@@ -385,7 +387,14 @@ function describeTodayStatus(profile, records, today) {
     return { done, streak, next, claimable, remaining, todayRecord };
 }
 
+/** 공개 설정이 적힌 가장 최근 기록. 자동 저장 문서(걸음·체중 등)에는 설정이 없다. records 는 날짜순. */
+function findLatestRecordWithSettings(records) {
+    return [...(records || [])].reverse()
+        .find((record) => record?.shareSettings && typeof record.shareSettings === 'object');
+}
+
 module.exports = {
+    findLatestRecordWithSettings,
     hasDiet,
     hasExercise,
     hasSleep,

@@ -208,18 +208,18 @@ function getMindJournal(log) {
     return trimText(log?.sleepAndMind?.gratitudeJournal || log?.sleepAndMind?.gratitude);
 }
 
-function getSharePoints(log) {
-    let points = (log?.awardedPoints?.dietPoints || 0)
-        + (log?.awardedPoints?.exercisePoints || 0)
-        + (log?.awardedPoints?.mindPoints || 0);
+// 숨긴 분야의 포인트는 세지 않는다. 앱 갤러리도 0 으로 둔다
+// (habitschool functions/gallery-posts.js normalizeAwardedPoints).
+function getSharePoints(log, settings = normalizeShareSettings(log?.shareSettings)) {
+    const awarded = log?.awardedPoints || {};
+    const shown = [
+        !settings.hideDiet && { points: awarded.dietPoints, flag: awarded.diet, flagPoints: 10 },
+        !settings.hideExercise && { points: awarded.exercisePoints, flag: awarded.exercise, flagPoints: 15 },
+        !settings.hideMind && { points: awarded.mindPoints, flag: awarded.mind, flagPoints: 5 }
+    ].filter(Boolean);
 
-    if (points === 0 && log?.awardedPoints) {
-        if (log.awardedPoints.diet) points += 10;
-        if (log.awardedPoints.exercise) points += 15;
-        if (log.awardedPoints.mind) points += 5;
-    }
-
-    return points;
+    return shown.reduce((sum, { points }) => sum + (points || 0), 0)
+        || shown.reduce((sum, { flag, flagPoints }) => sum + (flag ? flagPoints : 0), 0);
 }
 
 function extractShareMedia(log, settings = normalizeShareSettings(log?.shareSettings)) {
@@ -586,7 +586,7 @@ function isShareableRecord(log, settings = normalizeShareSettings(log?.shareSett
         return true;
     }
 
-    if (!settings.hidePoints && getSharePoints(log) > 0) {
+    if (!settings.hidePoints && getSharePoints(log, settings) > 0) {
         return true;
     }
 
@@ -603,7 +603,7 @@ function buildShareCardPayloadFromRecord(googleUid, record, userProfile) {
     const mergedRecord = streak === record.currentStreak ? record : { ...record, currentStreak: streak };
     const displayName = getShareDisplayName(userProfile, record.userName || '해빛 학생');
     const tags = getShareCategoryTags(mergedRecord, settings);
-    const points = getSharePoints(mergedRecord);
+    const points = getSharePoints(mergedRecord, settings);
     const media = extractShareMedia(mergedRecord, settings);
 
     return {
