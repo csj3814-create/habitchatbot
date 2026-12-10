@@ -873,3 +873,57 @@ test('!오늘 shows the streak headcount under the total and simply leaves it ou
     assert.match(unknown, /건의 습관 기록! 대단해요!\n\n📱/);
     assert.doesNotMatch(unknown, /연속 기록/);
 });
+
+test('a repeated monthly ranking is read once, but who is left out is checked every time', async (t) => {
+    process.env.APP_FIREBASE_KEY = '{}';
+    let clock = Date.parse('2026-12-01T09:00:00+09:00');
+    t.mock.method(Date, 'now', () => clock);
+    t.mock.method(console, 'error', () => {});
+    const heldUids = [];
+    const clinicUids = [];
+    const db = createDb({ logs: ROOM_LOGS, heldUids, clinicUids });
+    const { collection } = db;
+    let reads = 0;
+    let failNext = false;
+    db.collection = (name) => {
+        if (name !== 'daily_logs') return collection(name);
+        const query = collection(name);
+        const { get } = query;
+        query.get = async () => {
+            reads += 1;
+            if (failNext) {
+                failNext = false;
+                throw new Error('UNAVAILABLE');
+            }
+            return get();
+        };
+        return query;
+    };
+    const { appFirebase, restore } = loadAppFirebaseWithDb(db);
+    t.after(restore);
+    const uids = async (start = '2026-11-01', end = '2026-11-30') =>
+        (await appFirebase.getLeaderboardByDateRange(start, end)).map((entry) => entry.uid).sort();
+
+    // 못 읽은 것은 두지 않는다. 다음 조회가 다시 읽는다.
+    failNext = true;
+    await assert.rejects(uids(), /앱 기록 순위를 확인하는 중 문제가 생겼어요/);
+    assert.deepEqual(await Promise.all([uids(), uids()]), [['active-1', 'active-2', 'held-1'], ['active-1', 'active-2', 'held-1']]);
+    assert.equal(reads, 2);
+
+    // 다른 기간은 따로 읽는다.
+    await uids('2026-11-23', '2026-11-29');
+    assert.equal(reads, 3);
+
+    // 보관·병원 목록은 저마다 10분 동안 둔다. 집계가 남아 있어도 그 목록이 바뀌면 바로 빠진다.
+    clock += 9 * 60 * 1000;
+    await uids('2026-11-02', '2026-11-08');
+    clock += 60 * 1000;
+    heldUids.push('held-1');
+    clinicUids.push('active-2');
+    assert.deepEqual(await uids('2026-11-02', '2026-11-08'), ['active-1']);
+    assert.equal(reads, 4, 'the ranking loaded a minute ago is reused');
+
+    // 10분이 지난 기간은 다시 읽는다.
+    assert.deepEqual(await uids(), ['active-1']);
+    assert.equal(reads, 5);
+});

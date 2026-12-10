@@ -449,6 +449,33 @@ function formatGalleryMetric(label, value, unit = '') {
     };
 }
 
+// 공개 페이지의 워치 운동: 앱 갤러리가 싣는 세션만(habitschool functions/gallery-posts.js normalizeHealthSessions),
+// 그중 이름·시간·거리만. 로그인 없이 열리는 페이지라 심박·경로·시작 시각은 싣지 않는다.
+// 앱은 2026-11-27 밤(v620)부터 갤러리에 싣는다. 그 전 날짜는 기록에 있어도 갤러리에 없어 여기도 싣지 않는다.
+const WATCH_PUBLIC_FROM = '2026-11-28';
+const WATCH_SESSIONS_SCANNED = 12;
+const MAX_WATCH_METRICS = 4;
+
+function boundedNumber(value, min, max) {
+    const number = Number(value);
+    return Number.isFinite(number) && number >= min && number <= max ? number : null;
+}
+
+function buildWatchExerciseMetrics(log) {
+    const sessions = log?.exercise?.healthSessions;
+    if (!Array.isArray(sessions) || !(trimText(log.date) >= WATCH_PUBLIC_FROM)) return [];
+
+    return sessions.slice(0, WATCH_SESSIONS_SCANNED).map((session) => {
+        const start = boundedNumber(session?.startEpochMillis, 1, 8.64e15);
+        const end = boundedNumber(session?.endEpochMillis, 1, 8.64e15);
+        const minutes = boundedNumber(session?.minutes, 1, 600);
+        if (start === null || end === null || end <= start || minutes === null) return null;
+        const label = (typeof session.label === 'string' ? session.label.trim().slice(0, 20) : '') || '워치 운동';
+        const distanceKm = Math.round((boundedNumber(session.distanceKm, 0.01, 300) ?? 0) * 10) / 10;
+        return { label, value: `${Math.round(minutes)}분${distanceKm > 0 ? ` · ${distanceKm}km` : ''}` };
+    }).filter(Boolean).slice(0, MAX_WATCH_METRICS);
+}
+
 function buildShareGallerySections(log, settings = normalizeShareSettings(log?.shareSettings)) {
     const sections = [];
 
@@ -469,7 +496,8 @@ function buildShareGallerySections(log, settings = normalizeShareSettings(log?.s
         const strengthCount = Array.isArray(log.exercise.strengthList) ? log.exercise.strengthList.length : (log.exercise.strengthVideoUrl ? 1 : 0);
         const metrics = [
             formatGalleryMetric('유산소', cardioCount || ''),
-            formatGalleryMetric('근력', strengthCount || '')
+            formatGalleryMetric('근력', strengthCount || ''),
+            ...buildWatchExerciseMetrics(log)
         ].filter(Boolean);
 
         sections.push({
@@ -1080,6 +1108,36 @@ async function getWeeklyLeaderboard() {
     }
 }
 
+/**
+ * 지난주·지난달 순위 집계. 한 달이면 기록 수백 건을 통째로 읽으므로, 매달 1일과 월요일에 여럿이 !오늘 을
+ * 부를 때마다 다시 읽지 않게 10분 동안 둔다. 마지막 날 기록은 다음 날까지 고칠 수 있어 더 오래 두지 않는다.
+ * 보관 회원·병원 회원을 빼기 전의 집계를 두고, 빼는 일은 부를 때마다 한다. 뺀 것을 두면 방금 탈퇴하거나
+ * 병원에 연결한 회원이 10분 동안 순위에 남는다.
+ */
+const RANGE_LEADERBOARD_TTL_MS = 10 * 60 * 1000;
+const rangeLeaderboardCache = new Map();
+
+function loadRangeLeaderboard(db, startDate, endDate, now = Date.now()) {
+    for (const [key, entry] of rangeLeaderboardCache) {
+        if (now - entry.loadedAt >= RANGE_LEADERBOARD_TTL_MS) rangeLeaderboardCache.delete(key);
+    }
+
+    const key = `${startDate}|${endDate}`;
+    const cached = rangeLeaderboardCache.get(key);
+    if (cached) return cached.rows;
+
+    const rows = db.collection('daily_logs')
+        .where('date', '>=', startDate)
+        .where('date', '<=', endDate)
+        .orderBy('date', 'asc')
+        .get()
+        .then((snapshot) => buildLeaderboardFromRecords(snapshot.docs.map((doc) => doc.data())));
+    // 읽는 중에 또 부르면 같은 읽기를 기다린다. 실패는 두지 않는다.
+    rangeLeaderboardCache.set(key, { rows, loadedAt: now });
+    rows.catch(() => rangeLeaderboardCache.delete(key));
+    return rows;
+}
+
 async function getLeaderboardByDateRange(startDate, endDate) {
     const db = initAppFirebase();
     if (!db) return [];
@@ -1089,13 +1147,12 @@ async function getLeaderboardByDateRange(startDate, endDate) {
     }
 
     try {
-        return buildLeaderboardFromRecords(await loadLeaderboardLogs(
-            db,
-            db.collection('daily_logs')
-                .where('date', '>=', startDate)
-                .where('date', '<=', endDate)
-                .orderBy('date', 'asc')
-        ));
+        const [rows, heldUids, clinicUids] = await Promise.all([
+            loadRangeLeaderboard(db, startDate, endDate),
+            getHeldAccountUids(db),
+            getClinicMemberUids(db)
+        ]);
+        return rows.filter(({ uid }) => !heldUids.has(uid) && !clinicUids.has(uid));
     } catch (error) {
         console.error(`[AppFirebase] Failed to load leaderboard (${startDate}~${endDate}):`, error.message);
         throw new Error('앱 기록 순위를 확인하는 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.');

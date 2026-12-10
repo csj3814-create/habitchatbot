@@ -124,3 +124,61 @@ test('buildHaebitVideoPayloadFromRecords keeps public media across yesterday and
     );
     assert.match(payload.pageTitle, /2/);
 });
+
+// 앱이 기록에 넣는 워치 세션 하나. 공개 페이지에는 이름·시간·거리만 나가야 한다.
+const WATCH_SESSION = {
+    label: '달리기',
+    type: 'running',
+    startEpochMillis: 1796341800000,
+    endEpochMillis: 1796343720000,
+    minutes: 32,
+    distanceKm: 5.12,
+    hr: [141, 152, 163],
+    hrAvg: 153,
+    hrMax: 171,
+    route: [777, 888],
+    kcal: 345,
+    providerLabel: 'Samsung Health',
+    aiAnalysis: '페이스가 고르게 유지됐어요'
+};
+const watchDay = (healthSessions, extra = {}) => ({
+    id: 'uid-1_2026-12-03',
+    date: '2026-12-03',
+    exercise: { healthSessions },
+    awardedPoints: { exercisePoints: 10 },
+    ...extra
+});
+const exerciseMetrics = (log) =>
+    buildHaebitSharePayloadFromRecord('uid-1', log, { displayName: '민수' }).sections.find((section) => section.key === 'exercise')?.metrics;
+
+test('a watch workout shows its name, minutes and distance on the share page, and nothing more', () => {
+    assert.deepEqual(exerciseMetrics(watchDay([WATCH_SESSION])), [{ label: '달리기', value: '32분 · 5.1km' }]);
+
+    const payload = buildHaebitSharePayloadFromRecord('uid-1', watchDay([WATCH_SESSION]), { displayName: '민수' });
+    const html = renderHaebitSharePage({ ...payload, token: 'abc123XY' }).replace(/<style>[\s\S]*?<\/style>/, '');
+    assert.match(html, /달리기/);
+    assert.match(html, /32분 · 5\.1km/);
+    for (const text of [JSON.stringify(payload), html]) {
+        assert.doesNotMatch(text, /141|153|171|777|888|345|Samsung|페이스|17963/);
+    }
+
+    // 이름은 화면에 그대로 나가지 않는다.
+    const hostile = buildHaebitSharePayloadFromRecord('uid-1', watchDay([{ ...WATCH_SESSION, label: '<img src=x>' }]), {});
+    assert.doesNotMatch(renderHaebitSharePage({ ...hostile, token: 'abc123XY' }), /<img src=x>/);
+});
+
+test('the share page shows only the watch workouts the app gallery would publish', () => {
+    // 운동을 숨긴 날. 회원 설정은 진입점에서 기록에 얹힌다(test/public-share-visibility.test.js).
+    assert.equal(exerciseMetrics(watchDay([WATCH_SESSION], { shareSettings: { hideExercise: true } })), undefined);
+
+    // 앱은 2026-11-27 밤(v620)부터 갤러리에 싣는다.
+    assert.deepEqual(exerciseMetrics(watchDay([WATCH_SESSION], { date: '2026-11-27' })), []);
+    assert.equal(exerciseMetrics(watchDay([WATCH_SESSION], { date: '2026-11-28' })).length, 1);
+
+    const values = (...sessions) => exerciseMetrics(watchDay(sessions.map((session) => (session ? { ...WATCH_SESSION, ...session } : session)))).map(({ value }) => value);
+    assert.deepEqual(values(null, { minutes: 0 }, { minutes: 601 }, { startEpochMillis: 0 }, { endEpochMillis: WATCH_SESSION.startEpochMillis }), []);
+    assert.deepEqual(values({ distanceKm: null }, { distanceKm: 0.04 }, { distanceKm: 301 }, { minutes: 1, distanceKm: undefined }), ['32분', '32분', '32분', '1분']);
+    assert.deepEqual(values(...[1, 2, 3, 4, 5, 6].map((minutes) => ({ minutes, distanceKm: null }))), ['1분', '2분', '3분', '4분']);
+    assert.deepEqual(exerciseMetrics(watchDay([{ ...WATCH_SESSION, label: '  ' }]))[0].label, '워치 운동');
+    assert.deepEqual(exerciseMetrics(watchDay('not a list')), []);
+});
