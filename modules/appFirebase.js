@@ -1214,7 +1214,7 @@ async function consumeChatbotLinkCode(linkCode) {
         try {
             authRecord = await appInstance.auth().getUser(userDoc.id);
         } catch (error) {
-            console.warn(`[AppFirebase] Failed to load auth record for link code uid=${userDoc.id}:`, error.message);
+            console.warn('[AppFirebase] Failed to load auth record for link code:', error.message);
         }
     }
 
@@ -1261,7 +1261,7 @@ async function getLatestShareableRecord(googleUid, days = 14) {
             isAccountHeld(googleUid)
         ]);
 
-        if (held) {
+        if (held || !userProfile) {
             return null;
         }
 
@@ -1457,7 +1457,8 @@ async function getHaebitSharePagePayload(token) {
         isAccountHeld(tokenData.googleUid)
     ]);
 
-    if (held) {
+    // 회원 문서가 없으면 무엇을 숨겼는지 알 수 없다. 공개 링크는 열지 않는다.
+    if (held || !userProfile) {
         return null;
     }
 
@@ -1486,7 +1487,7 @@ async function getHaebitVideoPayload(token) {
         isAccountHeld(tokenData.googleUid)
     ]);
 
-    if (held) {
+    if (held || !userProfile) {
         return null;
     }
 

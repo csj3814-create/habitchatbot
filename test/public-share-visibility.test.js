@@ -253,6 +253,15 @@ test('nothing opens while the member is in the 30-day hold', async (t) => {
     assert.equal(await appFirebase.getLatestShareableRecord(UID), null);
 });
 
+test('nothing opens when the member document is gone, because what it hid is unknown', async (t) => {
+    const { appFirebase, restore } = loadAppFirebaseWithFakes({ records: RECORDS, profile: null, tokens: TOKENS });
+    t.after(restore);
+
+    assert.equal(await appFirebase.getHaebitSharePagePayload('tok12345'), null);
+    assert.equal(await appFirebase.getHaebitVideoPayload('tok12345'), null);
+    assert.equal(await appFirebase.getLatestShareableRecord(UID), null);
+});
+
 test('if the hold cannot be read the public links fail instead of opening', async (t) => {
     // 방 집계와 달리 공개 링크는 확인을 못 하면 열지 않는다.
     const { appFirebase, restore } = loadAppFirebaseWithFakes({
