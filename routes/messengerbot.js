@@ -3,14 +3,13 @@
  */
 
 const { Router } = require('express');
-const { GoogleGenerativeAIAbortError } = require('@google/generative-ai');
 
 const config = require('../config');
 const { apiKeyAuth } = require('../utils/apiKeyAuth');
 const { buildStudentAddressPrompt } = require('../utils/addressing');
 const { createChatIdentity } = require('../utils/chatIdentity');
 const { describeMessageForLog } = require('../utils/logSafeMessage');
-const { sanitizeModelText } = require('../utils/gemini');
+const { sanitizeModelText, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
 const { renderCoachReply } = require('../utils/videoCatalog');
 const { handleToday } = require('../commands/today');
 const { handleMyHabits } = require('../commands/myHabits');
@@ -405,13 +404,16 @@ ${LENGTH_DIRECTIVE}
             const contextMs = Date.now() - startedAt;
             let result;
             try {
-                result = await chatSession.sendMessage(prompt, { timeout: GEMINI_TIMEOUT_MS });
+                // 같은 사람의 앞 질문이 아직 답을 기다리는 중이면 그 시간까지 합쳐 잰다(폰은 60초에 포기한다).
+                result = await sendWithTimeout(chatSession, prompt, GEMINI_TIMEOUT_MS);
             } catch (error) {
-                if (!(error instanceof GoogleGenerativeAIAbortError)) throw error;
+                if (!isGeminiTimeout(error)) throw error;
                 console.warn(`[MessengerBot] Gemini timed out after ${GEMINI_TIMEOUT_MS}ms`);
                 return res.json({ reply: GEMINI_TIMEOUT_REPLY });
             }
             const answer = sanitizeModelText(result.response.text());
+            // 빈 답은 방에 아무것도 올라가지 않는다. 아래 안내로 답한다.
+            if (!answer) throw new Error('Gemini returned an empty answer');
             const reply = renderCoachReply(answer, {
                 footer: linkNudge,
                 maxLength: EMERGENCY_REPLY.test(answer) ? EMERGENCY_REPLY_MAX_LENGTH : KAKAO_REPLY_MAX_LENGTH

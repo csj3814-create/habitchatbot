@@ -122,6 +122,16 @@ const DEFAULT_CHAT_HISTORY = [
     { role: "model", parts: [{ text: "안녕하세요! 오늘 기록이나 고민 편하게 보내 주세요." }] }
 ];
 
+/**
+ * 처음 인사 두 줄과 최근 CHAT_HISTORY_MAX_TURNS 번의 질문·답만 남긴다.
+ * 질문마다 앱 기록·영상 후보·답 길이 지시가 같이 저장돼, 2시간 안에 계속 묻는 회원은 보낼 글이 끝없이 늘었다.
+ * SDK 는 받은 배열에 질문과 답을 짝으로만 넣으므로(실패하면 둘 다 넣지 않는다) 짝이 깨지지 않는다.
+ */
+function trimHistory(history) {
+    const excess = history.length - DEFAULT_CHAT_HISTORY.length - config.CHAT_HISTORY_MAX_TURNS * 2;
+    if (excess > 0) history.splice(DEFAULT_CHAT_HISTORY.length, excess);
+}
+
 class GeminiTimeoutError extends Error {}
 
 /**
@@ -218,12 +228,12 @@ function createGeminiManager() {
             // startChat keeps the array it is given and pushes every turn onto
             // it. Passing the shared constant made one history for all users:
             // members saw each other's messages and prompts grew without bound.
-            const chatSession = model.startChat({
-                history: structuredClone(DEFAULT_CHAT_HISTORY)
-            });
+            const history = structuredClone(DEFAULT_CHAT_HISTORY);
+            const chatSession = model.startChat({ history });
             const sendMessage = chatSession.sendMessage.bind(chatSession);
             chatSession.sendMessage = async (...args) => {
                 const result = await sendMessage(...args);
+                trimHistory(history);
                 logModelVersionOnce(result?.response);
                 return result;
             };

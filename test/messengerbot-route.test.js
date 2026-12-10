@@ -765,6 +765,49 @@ test('messengerbot answers 200 with an apology when something fails, so the phon
     assert.match(response.json.reply, /일시적인 오류가 발생했어요/);
 });
 
+test('messengerbot answers with the apology instead of an empty reply', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    for (const text of ['', '  \n']) {
+        const router = createMessengerbotRouter({
+            getChatSession: () => ({ sendMessage: async () => ({ response: { text: () => text } }) })
+        });
+        const response = await postJsonToRouter(router, { room: 'open-chat', msg: '안녕하세요', sender: '김해빛' });
+        assert.equal(response.status, 200);
+        assert.match(response.json.reply, /일시적인 오류가 발생했어요/);
+    }
+});
+
+test('a second question from the same sender waits for the first, inside its own time limit', async () => {
+    const { createMessengerbotRouter } = loadWithMocks(
+        path.join(__dirname, '..', 'routes', 'messengerbot.js'),
+        buildRouterMocks()
+    );
+    let running = 0;
+    let mostAtOnce = 0;
+    const timeouts = [];
+    const session = {
+        async sendMessage(prompt, { timeout }) {
+            running += 1;
+            mostAtOnce = Math.max(mostAtOnce, running);
+            timeouts.push(timeout);
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            running -= 1;
+            return { response: { text: () => '답' } };
+        }
+    };
+    const router = createMessengerbotRouter({ getChatSession: () => session });
+    const ask = (msg) => postJsonToRouter(router, { room: 'open-chat', msg, sender: '김해빛' });
+    const replies = await Promise.all([ask('아침에 뭐 먹을까요?'), ask('점심은요?')]);
+
+    assert.ok(replies.every(({ json }) => json.reply.startsWith('답')));
+    assert.equal(mostAtOnce, 1);
+    assert.ok(timeouts[1] <= 40000 - 50, `the wait counts: ${timeouts[1]}`);
+});
+
 // 방 요청은 폰 한 대의 IP로 들어와 IP 제한에서 뺐다(utils/apiLimiter.js). 대신 보낸 사람별로 센다.
 test('messengerbot limits each sender per minute: one short notice, then silence', async () => {
     let clock = 1000;
@@ -1366,7 +1409,8 @@ test('messengerbot answers with a retry hint when Gemini times out', async () =>
 
     assert.equal(response.status, 200);
     assert.match(response.json.reply, /다시 질문해 주세요/);
-    assert.equal(sendOptions.timeout, 40000);
+    // 앞 질문이 없으면 40초를 거의 그대로 준다.
+    assert.ok(sendOptions.timeout > 39000 && sendOptions.timeout <= 40000, `timeout ${sendOptions.timeout}`);
 });
 
 // 480자 상한은 영상 링크를 지키려는 것이다. 응급 안내는 끝쪽 안전 문장까지 다 나가야 한다.

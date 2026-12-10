@@ -344,3 +344,43 @@ test('a send behind one that gave up in the queue still waits for the request th
     assert.match(history, /answer to Q1/);
     assert.doesNotMatch(history, /Q2|Q3/);
 });
+
+// 실제 SDK ChatSession 에 가짜 fetch 를 붙여 기록이 얼마나 남는지 본다.
+test('a chat session keeps the greeting and only the latest turns', async (t) => {
+    const config = require('../config');
+    const { createGeminiManager, DEFAULT_CHAT_HISTORY } = require('../utils/gemini');
+    const originalFetch = global.fetch;
+    const originalKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = originalKey || 'test-key';
+    t.after(() => {
+        global.fetch = originalFetch;
+        if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    });
+    t.mock.method(console, 'log', () => {});
+
+    const sentCounts = [];
+    global.fetch = async (url, options) => {
+        const { contents } = JSON.parse(options.body);
+        sentCounts.push(contents.length);
+        const question = contents.at(-1).parts[0].text;
+        if (question === '질문 3') return new Response('{}', { status: 503, statusText: 'Service Unavailable' });
+        return new Response(JSON.stringify({
+            candidates: [{ content: { role: 'model', parts: [{ text: `${question}의 답` }] }, finishReason: 'STOP' }]
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+
+    const session = createGeminiManager().getChatSession('user-a');
+    const turns = config.CHAT_HISTORY_MAX_TURNS;
+    for (let i = 1; i <= turns + 5; i += 1) {
+        await session.sendMessage(`질문 ${i}`).catch((error) => assert.match(error.message, /503/));
+    }
+
+    const history = await session.getHistory();
+    assert.equal(history.length, DEFAULT_CHAT_HISTORY.length + turns * 2);
+    assert.deepEqual(history.slice(0, 2), DEFAULT_CHAT_HISTORY);
+    assert.deepEqual(history.map(({ role }) => role), Array.from({ length: turns + 1 }, () => ['user', 'model']).flat());
+    assert.equal(history[2].parts[0].text, `질문 ${6}`);
+    assert.equal(history.at(-1).parts[0].text, `질문 ${turns + 5}의 답`);
+    // 보내는 글도 더 늘지 않는다: 인사 2 + 지난 대화 + 이번 질문.
+    assert.equal(Math.max(...sentCounts), DEFAULT_CHAT_HISTORY.length + turns * 2 + 1);
+});

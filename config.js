@@ -8,6 +8,8 @@ module.exports = {
     // 바꿀 때는 tasks/gemini-model-checklist.md 를 돌린다.
     GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
     SESSION_TTL_MS: parseInt(process.env.SESSION_TTL_MS, 10) || 1000 * 60 * 60 * 2,
+    // 코치 대화에서 기억하는 질문·답 쌍의 수. 넘으면 오래된 것부터 잊는다.
+    CHAT_HISTORY_MAX_TURNS: parseInt(process.env.CHAT_HISTORY_MAX_TURNS, 10) || 10,
     SELF_PING_INTERVAL_MS: parseInt(process.env.SELF_PING_INTERVAL_MS, 10) || 10 * 60 * 1000,
     SELF_PING_SLEEP_START_HOUR_KST:
         parseInt(process.env.SELF_PING_SLEEP_START_HOUR_KST, 10) || 1,
