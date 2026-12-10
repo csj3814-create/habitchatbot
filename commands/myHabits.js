@@ -37,12 +37,53 @@ const {
     resolveMemberToday,
     countDays,
     progressBar,
-    resolveStreak
+    resolveStreak,
+    resolveProfileToday,
+    describeTodayStatus
 } = require('../modules/statsHelpers');
 
 const SHARED_ROOM_METRICS_HINT = '체중·혈당은 앱에서 볼 수 있어요.';
 
-async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateStr() } = {}) {
+const CATEGORY_LABELS = { diet: '식단', exercise: '운동', mind: '마음' };
+const CATEGORY_HIDE_KEYS = { diet: 'hideDiet', exercise: 'hideExercise', mind: 'hideMind' };
+
+/**
+ * 끝줄(최대 두 줄): 오늘 기록했는지와 다음 보너스, 그리고 지금 받을 보너스나 오늘 더 받을 포인트 하나.
+ * 어제 날짜는 다음 날에도 적을 수 있어 「오늘 밤 끊겨요」라고는 하지 않는다.
+ */
+function buildTodayLines(profile, records, today, { sharedRoom }) {
+    const { done, streak, next, claimable, remaining, todayRecord } = describeTodayStatus(profile, records, today);
+    // 앱은 회원이 포인트를 숨기면 갤러리에서 그날 포인트를 뺀다. 남은 포인트는 받은 포인트를 뒤집은 값이라
+    // 같이 가리고, 숨긴 분야도 뺀다. 왜 빠졌는지는 쓰지 않는다(다 받은 분야와 똑같이 보이게).
+    const hides = (key) => sharedRoom && hidesInSharedRoom(todayRecord, profile, key);
+    const lines = [];
+
+    if (done) {
+        lines.push(`오늘 기록 완료 · 연속 ${streak}일`
+            + (next ? ` · ${next.days}일 보너스(${next.points}P)까지 ${next.days - streak}일` : ''));
+    } else if (streak > 0) {
+        const bonus = next && next.days === streak + 1 ? `, 보너스 ${next.points}P도 받을 수 있어요.` : '이에요.';
+        lines.push(`오늘은 아직이에요. 하나만 남기면 연속 ${streak + 1}일${bonus}`);
+    } else {
+        lines.push('오늘 기록을 남기면 연속 기록이 다시 시작돼요.');
+    }
+
+    if (claimable.length > 0) {
+        // 어느 분야 보너스인지는 쓰지 않는다. 숨긴 분야가 드러난다.
+        const sum = claimable.reduce((total, { points }) => total + points, 0);
+        const amount = hides('hidePoints') ? '' : `(${sum}P)`;
+        lines.push(`받을 보너스 ${claimable.length}개${amount}가 있어요. 앱 내 기록 탭의 「나의 마일스톤」에서 눌러 받으세요.`);
+    } else if (remaining.length > 0 && !hides('hidePoints')) {
+        const open = remaining.filter(({ category }) => !hides(CATEGORY_HIDE_KEYS[category]));
+        if (open.length > 0) {
+            lines.push(`오늘 더 받을 수 있는 포인트: ${open.map(({ category, points }) => `${CATEGORY_LABELS[category]} +${points}P`).join(' · ')}`);
+        }
+    }
+
+    return lines;
+}
+
+async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateStr(), now = new Date() } = {}) {
     let displayName = getDisplayName(user);
     const mapping = await getMapping(user);
 
@@ -87,10 +128,9 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     } catch (error) {
         console.warn('[MyHabits] Could not load the profile for the streak:', error.message);
     }
-    // 문서가 없으면(30일 보관 등) 빈 문서로 넘겨 0 이 된다. 기록으로 직접 세는 것은 읽기에 실패했을 때뿐이다.
-    const streak = resolveStreak(profileLoaded ? (profile || {}) : null, records, todayStr);
+    const today = resolveProfileToday(profile, todayStr, now);
     // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 마지막으로 기록한 날을 보인다.
-    const recentRecords = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
+    const recentRecords = recordsInLastDays(records, 7, resolveMemberToday(records, today));
 
     const dietDays = countDays(recentRecords, hasDiet);
     const exerciseDays = countDays(recentRecords, hasExercise);
@@ -192,13 +232,16 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
         }
     }
 
-    if (streak >= 7) {
-        msg += `\n연속 기록 ${streak}일째예요. 정말 좋아요.`;
-    } else if (streak > 0) {
-        msg += `\n연속 기록 ${streak}일째예요. 오늘도 이어가 볼까요?`;
-    } else {
-        msg += `\n오늘 기록을 남기면 연속 기록이 다시 시작돼요.`;
+    if (profile) {
+        return `${msg}\n${buildTodayLines(profile, records, today, { sharedRoom }).join('\n')}`;
     }
+
+    // 회원 문서가 없으면(30일 보관 등) 빈 문서로 넘겨 0 이 된다. 기록으로 직접 세는 것은 읽기에 실패했을 때뿐이고,
+    // 그때는 오늘 상태와 보너스를 알 수 없어 연속만 말한다.
+    const streak = resolveStreak(profileLoaded ? {} : null, records, today);
+    msg += streak > 0
+        ? `\n연속 기록 ${streak}일째예요. 오늘도 이어가 볼까요?`
+        : '\n오늘 기록을 남기면 연속 기록이 다시 시작돼요.';
 
     return msg;
 }

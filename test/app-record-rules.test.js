@@ -522,7 +522,7 @@ test('!내습관 counts the streak from records only when the member document ca
     assert.match(await missing(user, options), /오늘 기록을 남기면 연속 기록이 다시 시작돼요/);
 
     const stored = loadMyHabitsWithProfile(async () => ({ currentStreak: 40, lastLogDate: '2026-11-11' }));
-    assert.match(await stored(user, options), /연속 기록 40일째/);
+    assert.match(await stored(user, options), /오늘 기록 완료 · 연속 40일/);
 });
 
 function loadAppFirebaseWithDb(db) {

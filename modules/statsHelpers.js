@@ -3,6 +3,8 @@
  * daily_logs 레코드의 카테고리 존재 여부 판단
  */
 
+const { DAILY_POINT_CAPS, MILESTONES, MILESTONE_SECTION_MIN_DAYS } = require('./appRules');
+
 // 앱 서버가 그날 기록에 매긴 결과(daily_logs.awardedPoints, 옛 기록은 awarded). 걸음수 8,000보,
 // Health Connect 로 들어온 수면처럼 사진·목록 없이 인정되는 기록이 거기에 남는다
 // (habitschool functions/points-utils.js). 마음 공유를 끈 날의 감사일기는 v632(2026-12-02)부터
@@ -316,6 +318,70 @@ function resolveStreak(profile, records, todayStr = getKstDateStr()) {
     return Math.max(0, Math.floor(Number(profile.currentStreak) || 0));
 }
 
+/**
+ * 회원이 사는 곳의 오늘. 앱은 해외 회원의 시간대를 users.timeZone 에 두고 그 날짜로 기록한다
+ * (habitschool functions/member-time.js). 없거나 쓸 수 없는 값이면 앱처럼 한국 날짜다.
+ * 한국 날짜로 보면 한국보다 늦은 곳(미국 등) 회원의 어제 기록이 그저께가 되어 연속이 0으로 나왔다.
+ */
+function resolveProfileToday(profile, todayStr = getKstDateStr(), now = new Date()) {
+    const timeZone = typeof profile?.timeZone === 'string' ? profile.timeZone.trim() : '';
+    if (!timeZone) return todayStr;
+    try {
+        return now.toLocaleDateString('en-CA', { timeZone });
+    } catch (_) {
+        return todayStr;
+    }
+}
+
+/**
+ * !내습관 끝줄에 쓸 오늘 상태. 읽은 회원 문서와 최근 기록만 본다.
+ *
+ * - done: 오늘 포인트를 받았는지. 앱 트리거는 기록에 포인트를 먼저 붙이고 몇 초 뒤에 lastLogDate 와
+ *   currentStreak 을 고치므로 둘 중 하나만 오늘이어도 완료다. 그 사이에는 연속에 오늘 하루를 더한다.
+ * - next: 다음에 받을 연속 보너스. 보너스는 평생 한 번이라 이미 받은 것(bonusClaimed)만 건너뛴다.
+ *   달성만 하고 안 받은 것(achieved)은 연속이 다시 그 날 수에 닿아야 받을 수 있으므로 건너뛰지 않는다.
+ * - claimable: 지금 앱에서 누르면 받는 보너스 목록. 연속 보너스는 연속이 끊기면 서버가 거절하므로
+ *   (functions/runtime.js claimMilestoneBonus) 지금 연속이 닿아 있는 것만 넣는다.
+ * - remaining: 오늘 더 받을 수 있는 포인트. 오늘 기록이 있을 때만.
+ */
+function describeTodayStatus(profile, records, today) {
+    const todayRecord = (records || []).find((record) => record?.date === today) || null;
+    const lastLogDate = String(profile?.lastLogDate || '').trim();
+    const counted = /^\d{4}-\d{2}-\d{2}$/.test(lastLogDate) && lastLogDate >= today;
+    const done = counted || Boolean(todayRecord && isActiveLog(todayRecord));
+    const stored = resolveStreak(profile || {}, records, today);
+    const streak = done && !counted ? stored + 1 : stored;
+
+    const saved = profile?.milestones && typeof profile.milestones === 'object' ? profile.milestones : {};
+    // 높은 단계를 받았으면 앱은 그 아래를 모두 받은 것으로 본다(js/milestone-helpers.js).
+    const highestClaimed = (category) => Math.max(0, ...MILESTONES[category]
+        .filter(([days]) => saved[`${category}${days}`]?.bonusClaimed === true)
+        .map(([days]) => days));
+
+    const nextLevel = MILESTONES.streak.find(([days]) => days > Math.max(streak, highestClaimed('streak')));
+    const next = nextLevel ? { days: nextLevel[0], points: nextLevel[1] } : null;
+
+    const claimable = countDays(records, isActiveLog) < MILESTONE_SECTION_MIN_DAYS
+        ? []
+        : Object.keys(MILESTONES).flatMap((category) => {
+            const claimed = highestClaimed(category);
+            return MILESTONES[category]
+                .filter(([days]) => days > claimed
+                    && saved[`${category}${days}`]?.achieved === true
+                    && (category !== 'streak' || days <= streak))
+                .map(([days, points]) => ({ category, days, points }));
+        });
+
+    const awarded = getAwardMap(todayRecord);
+    const remaining = done && todayRecord
+        ? Object.entries(DAILY_POINT_CAPS)
+            .map(([category, cap]) => ({ category, points: cap - Math.min(cap, Math.max(0, Number(awarded[`${category}Points`]) || 0)) }))
+            .filter(({ points }) => points > 0)
+        : [];
+
+    return { done, streak, next, claimable, remaining, todayRecord };
+}
+
 module.exports = {
     hasDiet,
     hasExercise,
@@ -338,5 +404,7 @@ module.exports = {
     countDays,
     progressBar,
     calculateStreak,
-    resolveStreak
+    resolveStreak,
+    resolveProfileToday,
+    describeTodayStatus
 };
