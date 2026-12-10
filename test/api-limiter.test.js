@@ -5,6 +5,7 @@ const express = require('express');
 
 const { createApiLimiter } = require('../utils/apiLimiter');
 const { hasValidApiKey } = require('../utils/apiKeyAuth');
+const { TRUSTED_PROXIES } = require('../utils/trustedProxies');
 
 const KEY = 'test-messenger-key';
 
@@ -28,7 +29,7 @@ function useMessengerKey(t, value) {
 // post() 는 상태 코드만, post.json() 은 상태 코드와 본문을 돌려준다.
 async function startApp(t, limits = { max: 30 }) {
     const app = express();
-    app.set('trust proxy', 1);
+    app.set('trust proxy', TRUSTED_PROXIES);
     app.use(express.json());
     app.use('/api/', createApiLimiter(limits));
     // index.js 처럼 라우터를 붙인다. 그래서 대소문자·끝 슬래시가 다른 주소도 여기까지 온다.

@@ -11,6 +11,7 @@ const { createVideoMatcher } = require('./utils/videoCatalog');
 const { createHabitLogger, isAllowedImageUrl } = require('./utils/habitLogger');
 const { shouldRunSelfPing } = require('./utils/selfPingWindow');
 const { createApiLimiter } = require('./utils/apiLimiter');
+const { TRUSTED_PROXIES } = require('./utils/trustedProxies');
 const { createRetentionRunner } = require('./modules/retention');
 const { createKakaoRouter } = require('./routes/kakao');
 const { createMessengerbotRouter } = require('./routes/messengerbot');
@@ -49,7 +50,7 @@ const { getChatSession } = createGeminiManager();
 const videoMatcher = createVideoMatcher();
 const { checkAndLogHabits } = createHabitLogger(db);
 
-app.set('trust proxy', 1);
+app.set('trust proxy', TRUSTED_PROXIES);
 app.use(express.json());
 
 // 키가 맞는 /api/messengerbot(단톡방 폰) 요청은 IP 제한에서 빠지고 보낸 사람별로 센다(utils/apiLimiter.js).
