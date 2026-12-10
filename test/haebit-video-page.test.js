@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 
 const { renderHaebitVideoProgressPage } = require('../utils/haebitVideoPage');
 
+test('the video page always offers a way into the app, also when the video is gone', () => {
+    assert.match(renderHaebitVideoProgressPage({ shareCode: 'abc123XY' }), /<a href="https:\/\/habitschool\.web\.app\/">해빛스쿨 열기<\/a>/);
+});
+
 test('renderHaebitVideoProgressPage polls status without starting generation', () => {
     const html = renderHaebitVideoProgressPage({
         shareCode: 'abc123XY',

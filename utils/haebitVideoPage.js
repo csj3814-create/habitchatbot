@@ -1,11 +1,4 @@
-function escapeHtml(value) {
-    return String(value ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
+const { escapeHtml, DEFAULT_LOGIN_URL } = require('./haebitSharePage');
 
 function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 해빛 영상' }) {
     const safeCode = /^[A-Za-z0-9_-]{8,24}$/.test(String(shareCode || ''))
@@ -69,6 +62,16 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
             place-items: center;
             color: white;
             background: var(--accent);
+        }
+
+        .topbar a {
+            margin-left: auto;
+            padding: 11px 16px;
+            border-radius: 8px;
+            color: white;
+            background: var(--navy);
+            font-size: 14px;
+            text-decoration: none;
         }
 
         .stage {
@@ -270,7 +273,7 @@ function renderHaebitVideoProgressPage({ shareCode, title = '어제와 오늘 �
 </head>
 <body>
     <main class="shell">
-        <header class="topbar"><span class="mark">H</span><span>해빛스쿨</span></header>
+        <header class="topbar"><span class="mark">H</span><span>해빛스쿨</span><a href="${DEFAULT_LOGIN_URL}">해빛스쿨 열기</a></header>
         <section class="stage">
             <div class="preview" id="preview">
                 <div class="preview-inner" id="placeholder">

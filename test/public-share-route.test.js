@@ -48,7 +48,11 @@ test('the record page is never cached and closes when the record is no longer pu
     payload = null;
     const closed = await app.get(`/${CODE}`);
     assert.equal(closed.status, 404);
-    assert.match(await closed.text(), /더 이상 공개 상태가 아닙니다/);
+    assert.equal(closed.headers.get('cache-control'), 'private, no-store');
+    const closedHtml = await closed.text();
+    assert.match(closedHtml, /더 이상 공개하지 않는 기록이에요/);
+    // 링크를 눌러 들어온 사람에게 앱으로 가는 길을 남긴다.
+    assert.match(closedHtml, /<a href="https:\/\/habitschool\.web\.app\/">해빛스쿨 열기<\/a>/);
 
     payload = new Error('firestore down');
     const failed = await app.get(`/${CODE}`);

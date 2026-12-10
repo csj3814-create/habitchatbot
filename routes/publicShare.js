@@ -103,15 +103,15 @@ function createPublicShareRouter(overrides = {}) {
             return next();
         }
 
+        // 회원이 숨기거나 보관에 들어가면 바로 닫히고, 다시 공개하면 바로 열려야 하므로 어디에도 캐시하지 않는다.
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'private, no-store');
         try {
             const payload = await deps.getHaebitSharePagePayload(shareCode);
             if (!payload) {
-                return res.status(404).send('<h1>해빛 기록을 찾을 수 없어요.</h1><p>링크가 잘못되었거나 공유 기록이 더 이상 공개 상태가 아닙니다.</p>');
+                return res.status(404).send(deps.renderClosedSharePage());
             }
 
-            res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            // 회원이 숨기거나 보관에 들어가면 바로 닫혀야 하므로 어디에도 캐시하지 않는다.
-            res.setHeader('Cache-Control', 'private, no-store');
             return res.status(200).send(deps.renderHaebitSharePage(payload));
         } catch (error) {
             console.error('[HaebitShare] render error:', error);

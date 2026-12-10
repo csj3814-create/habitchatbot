@@ -491,8 +491,42 @@ function renderHaebitSharePage(payload) {
 </html>`;
 }
 
+/**
+ * 열 수 없는 공유 링크. 회원이 숨겼는지 링크가 틀렸는지는 말하지 않는다.
+ * 눌러서 들어온 사람이 막다른 화면을 보지 않게 앱으로 가는 길을 둔다.
+ */
+function renderClosedSharePage() {
+    return `<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>해빛스쿨</title>
+    <style>
+        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f7f2; color: #17181f;
+            font-family: Arial, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; word-break: keep-all; }
+        main { width: min(100% - 40px, 420px); text-align: center; line-height: 1.6; }
+        h1 { margin: 0 0 12px; font-size: 24px; line-height: 1.35; }
+        p { margin: 0; color: #636a76; }
+        a { display: block; margin-top: 28px; padding: 15px; border-radius: 8px; background: #1f8a70; color: #fff;
+            font-weight: 900; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>이 기록은 지금 볼 수 없어요</h1>
+        <p>링크가 잘못되었거나 더 이상 공개하지 않는 기록이에요.<br>해빛스쿨에서는 식단·운동·마음을 매일 가볍게 기록할 수 있어요.</p>
+        <a href="${DEFAULT_LOGIN_URL}">해빛스쿨 열기</a>
+    </main>
+</body>
+</html>`;
+}
+
 module.exports = {
     renderHaebitSharePage,
+    renderClosedSharePage,
+    DEFAULT_LOGIN_URL,
     escapeHtml,
     safeHttpUrl
 };
