@@ -5,6 +5,7 @@
 const { getUserRecords, getUserProfile, hidesInSharedRoom } = require('../modules/appFirebase');
 const { getMapping, getDisplayName, buildIdentityKey } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
+const { usesRunbickersApp, buildMissingTabMessage, COACH_NOTE } = require('../modules/runbickersApp');
 const { sanitizeModelText, sendWithTimeout } = require('../utils/gemini');
 const {
     countDietPhotos,
@@ -19,10 +20,8 @@ const {
     hasGratitude,
     hasMeditation,
     hasMind,
-    getSleepHours,
     describeSleep,
     describeExercise,
-    hasPrivateExerciseDetails,
     NO_EXERCISE_DETAILS,
     getKstDateStr,
     recordsInLastDays,
@@ -43,6 +42,20 @@ function notRegistered(user) {
  */
 function recentBar(recent, days) {
     return recent.length === 0 ? NO_RECENT_RECORDS : progressBar(days);
+}
+
+/** 공개 설정과 런비커스 앱 여부를 본다. 못 읽으면 null 이고, 단톡방에서는 세부를 가린다(hidesInSharedRoom). */
+async function loadProfile(googleUid) {
+    try {
+        return await getUserProfile(googleUid);
+    } catch (error) {
+        console.warn('[CategoryHabits] Could not load the profile:', error.message);
+        return null;
+    }
+}
+
+function withCoachNote(prompt, profile) {
+    return usesRunbickersApp(profile) ? `${COACH_NOTE}\n\n${prompt}` : prompt;
 }
 
 // 부르는 쪽이 시간을 정하지 않아도 멈춘 Gemini 가 현황 답까지 붙잡지 않게 하는 상한.
@@ -78,6 +91,9 @@ async function handleDiet(
         return `오류: ${error.message}`;
     }
 
+    const profile = await loadProfile(mapping.googleUid);
+    if (usesRunbickersApp(profile) && !records.some(hasDiet)) return buildMissingTabMessage(displayName, '식단');
+
     if (records.length === 0) {
         return `${displayName}님은 아직 식단 기록이 없어요.\n해빛스쿨 앱에서 식단을 기록한 뒤 다시 확인해 보세요.`;
     }
@@ -89,14 +105,7 @@ async function handleDiet(
     const latest = [...records].reverse().find(hasDiet);
 
     // 단톡방에서는 회원이 식단을 숨겼으면(유효 hideDiet) 사진 수와 등급을 빼고 기록했다는 것만 보인다.
-    // 회원 설정은 보일 날이 있을 때만 읽고, 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
-    let profile = null;
-    if (sharedRoom && latest) {
-        profile = await getUserProfile(mapping.googleUid).catch((error) => {
-            console.warn('[CategoryHabits] Could not load the share settings:', error.message);
-            return null;
-        });
-    }
+    // 회원 설정을 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
     const hidesDiet = (record) => sharedRoom && hidesInSharedRoom(record, profile, 'hideDiet');
 
     const day = latest && !hidesDiet(latest) ? summarizeDayDiet(latest) : null;
@@ -136,7 +145,7 @@ async function handleDiet(
         const coaching = await getAiCoaching(
             getChatSession,
             `diet:${buildIdentityKey(user)}`,
-            `${displayName}의 최근 식단 기록(등급은 앱의 체크 5개 기준: 채소·단백질·초가공·탄수화물·나트륨, 5개 통과 S ~ 0개 F):\n${lines.join('\n')}\n\n식단 코칭을 두 문장 이내로 해 주세요.`,
+            withCoachNote(`${displayName}의 최근 식단 기록(등급은 앱의 체크 5개 기준: 채소·단백질·초가공·탄수화물·나트륨, 5개 통과 S ~ 0개 F):\n${lines.join('\n')}\n\n식단 코칭을 두 문장 이내로 해 주세요.`, profile),
             coachingTimeoutMs
         );
 
@@ -168,6 +177,7 @@ async function handleExercise(
         return `${displayName}님은 아직 운동 기록이 없어요.\n해빛스쿨 앱에서 운동을 기록한 뒤 다시 확인해 보세요.`;
     }
 
+    const profile = await loadProfile(mapping.googleUid);
     const recent = recordsInLastDays(records, 7, resolveMemberToday(records, todayStr));
     const exerciseDays = countDays(recent, hasExercise);
     // 마지막 기록은 운동으로 인정된 날이다. 앱을 열기만 해서 저장된 오늘 문서(exercise 칸만 있는)가
@@ -175,14 +185,7 @@ async function handleExercise(
     const latest = [...records].reverse().find(hasExercise);
 
     // 단톡방에서는 회원이 운동을 숨겼으면(유효 hideExercise) 시간·거리·걸음을 빼고 건수만 보인다.
-    // 회원 설정은 가릴 세부가 있을 때만 읽고, 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
-    let profile = null;
-    if (sharedRoom && records.some(hasPrivateExerciseDetails)) {
-        profile = await getUserProfile(mapping.googleUid).catch((error) => {
-            console.warn('[CategoryHabits] Could not load the share settings:', error.message);
-            return null;
-        });
-    }
+    // 회원 설정을 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
     const describe = (record) => describeExercise(record, {
         hideDetails: sharedRoom && hidesInSharedRoom(record, profile, 'hideExercise')
     }) || NO_EXERCISE_DETAILS;
@@ -201,7 +204,7 @@ async function handleExercise(
         const coaching = await getAiCoaching(
             getChatSession,
             `exercise:${buildIdentityKey(user)}`,
-            `${displayName}의 최근 운동 기록:\n${lines.join('\n')}\n\n운동 코칭을 두 문장 이내로 해 주세요.`,
+            withCoachNote(`${displayName}의 최근 운동 기록:\n${lines.join('\n')}\n\n운동 코칭을 두 문장 이내로 해 주세요.`, profile),
             coachingTimeoutMs
         );
 
@@ -229,6 +232,9 @@ async function handleMind(
         return `오류: ${error.message}`;
     }
 
+    const profile = await loadProfile(mapping.googleUid);
+    if (usesRunbickersApp(profile) && !records.some(hasMind)) return buildMissingTabMessage(displayName, '마음');
+
     if (records.length === 0) {
         return `${displayName}님은 아직 마음 기록이 없어요.\n해빛스쿨 앱에서 수면이나 감사 기록을 남긴 뒤 다시 확인해 보세요.`;
     }
@@ -242,14 +248,7 @@ async function handleMind(
 
     // 단톡방에서는 회원이 마음을 숨겼으면(유효 hideMind) 잔 시간을 빼고 수면을 했다는 것만 보인다.
     // 앱은 마음 공유를 끄면 수면 시간까지 마음 칸 전체를 갤러리에서 뺀다(habitschool functions/gallery-posts.js).
-    // 회원 설정은 가릴 시간이 있을 때만 읽고, 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
-    let profile = null;
-    if (sharedRoom && records.some((record) => getSleepHours(record) !== null)) {
-        profile = await getUserProfile(mapping.googleUid).catch((error) => {
-            console.warn('[CategoryHabits] Could not load the share settings:', error.message);
-            return null;
-        });
-    }
+    // 회원 설정을 못 읽으면 가린다. 코칭 답도 방에 올라가므로 같이 따른다.
     const hidesSleepHours = (record) => sharedRoom && hidesInSharedRoom(record, profile, 'hideMind');
 
     let msg = `${displayName}님의 마음 현황\n────────\n`;
@@ -297,7 +296,7 @@ async function handleMind(
         const coaching = await getAiCoaching(
             getChatSession,
             `mind:${buildIdentityKey(user)}`,
-            `${displayName}의 최근 마음 기록:\n${lines.join('\n')}\n\n마음 건강 코칭을 두 문장 이내로 해 주세요.`,
+            withCoachNote(`${displayName}의 최근 마음 기록:\n${lines.join('\n')}\n\n마음 건강 코칭을 두 문장 이내로 해 주세요.`, profile),
             coachingTimeoutMs
         );
 

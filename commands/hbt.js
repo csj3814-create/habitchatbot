@@ -13,6 +13,7 @@
 
 const { getUserProfile, getLatestMiningRate } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
+const { usesRunbickersApp } = require('../modules/runbickersApp');
 const { HBT_CONVERSION_STEP_POINTS: STEP } = require('../modules/appRules');
 
 const APP_URL = 'https://habitschool.kr/';
@@ -121,7 +122,9 @@ async function handleHbt(user) {
     const rateLine = formatRateLine(rate);
     if (rateLine) lines.push(rateLine);
     lines.push(
-        '전환·예치·지갑 잔액은 웹 앱 자산 탭에서 해요.',
+        usesRunbickersApp(profile)
+            ? '런비커스 앱에는 자산 탭이 없어요. 전환·예치·지갑 잔액은 기본 앱으로 바꾼 뒤 웹 앱 자산 탭에서 해요.'
+            : '전환·예치·지갑 잔액은 웹 앱 자산 탭에서 해요.',
         APP_URL
     );
 

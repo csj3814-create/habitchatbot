@@ -21,6 +21,7 @@ const { getMapping, getDisplayName } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
 const { loadLeaderboardLabels } = require('../modules/leaderboardLabels');
 const { countDietPhotos, summarizeDayDiet } = require('../modules/dietGrades');
+const { usesRunbickersApp } = require('../modules/runbickersApp');
 const {
     hasDiet,
     hasExercise,
@@ -60,6 +61,7 @@ function buildTodayLines(profile, records, today, { sharedRoom, latestWithSettin
     // 보너스와 포인트는 계정의 것이라 회원 설정을 먼저 본다. 회원 설정이 없으면 설정이 있는 가장 최근 기록을 본다.
     const accountRecord = profile?.settings?.shareSettings ? null : latestWithSettings;
     const hides = (key, record = accountRecord) => sharedRoom && hidesInSharedRoom(record, profile, key);
+    const runbickers = usesRunbickersApp(profile);
     const lines = [];
 
     if (done) {
@@ -68,7 +70,8 @@ function buildTodayLines(profile, records, today, { sharedRoom, latestWithSettin
     } else if (streak > 0) {
         // 보너스는 앱에서 눌러야 받고, 단추가 다음 저장 때 생기기도 해서 「받을 수 있어요」라고는 하지 않는다.
         const bonus = next && next.days === streak + 1 ? `, ${next.days}일 보너스(${next.points}P) 달성이에요.` : '이에요.';
-        lines.push(`오늘은 아직이에요. 식단·운동·마음 중 하나만 남기면 연속 ${streak + 1}일${bonus}`);
+        const what = runbickers ? '운동 기록 하나만' : '식단·운동·마음 중 하나만';
+        lines.push(`오늘은 아직이에요. ${what} 남기면 연속 ${streak + 1}일${bonus}`);
     } else {
         lines.push('오늘 기록을 남기면 연속 기록이 다시 시작돼요.');
     }
@@ -81,7 +84,8 @@ function buildTodayLines(profile, records, today, { sharedRoom, latestWithSettin
     } else if (remaining.length > 0 && !hides('hidePoints')) {
         // 남은 포인트는 오늘 기록에서 나온다. 오늘 글만 공유를 취소했으면 그 선택을 지킨다.
         const source = todayRecord.shareSettings ? todayRecord : accountRecord;
-        const open = remaining.filter(({ category }) => !hides(CATEGORY_HIDE_KEYS[category], source));
+        const open = remaining.filter(({ category }) => (!runbickers || category === 'exercise')
+            && !hides(CATEGORY_HIDE_KEYS[category], source));
         if (open.length > 0) {
             lines.push(`오늘 ${open.map(({ category, points }) => `${CATEGORY_LABELS[category]} +${points}P`).join(' · ')} 더 받을 수 있어요.`);
         }
@@ -134,6 +138,7 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     } catch (error) {
         console.warn('[MyHabits] Could not load the profile for the streak:', error.message);
     }
+    const runbickers = usesRunbickersApp(profile);
     const today = resolveProfileToday(profile, todayStr, now);
     // 막대는 최근 7일(달력)만 센다. 마지막 기록과 그 세부는 날짜와 함께 마지막으로 기록한 날을 보인다.
     const recentRecords = recordsInLastDays(records, 7, resolveMemberToday(records, today));
@@ -159,10 +164,11 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     if (recentRecords.length === 0) {
         msg += '최근 7일 기록이 없어요\n';
     } else {
-        msg += `식단: ${progressBar(dietDays)}\n`;
+        // 런비커스 앱에는 식단·마음 탭이 없다. 기록이 있는 분야(워치 잠 등)만 보인다.
+        if (!runbickers || dietDays > 0) msg += `식단: ${progressBar(dietDays)}\n`;
         msg += `운동: ${progressBar(exerciseDays)}\n`;
-        msg += `수면: ${progressBar(sleepDays)}\n`;
-        msg += `감사: ${progressBar(gratitudeDays)}\n`;
+        if (!runbickers || sleepDays > 0) msg += `수면: ${progressBar(sleepDays)}\n`;
+        if (!runbickers || gratitudeDays > 0) msg += `감사: ${progressBar(gratitudeDays)}\n`;
         if (meditationDays > 0) {
             msg += `명상: ${progressBar(meditationDays)}\n`;
         }
@@ -231,12 +237,12 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
             { label: '운동', count: exerciseDays },
             { label: '수면', count: sleepDays },
             { label: '감사', count: gratitudeDays }
-        ].reduce((min, item) => item.count < min.count ? item : min);
+        ].filter(({ label }) => !runbickers || label === '운동').reduce((min, item) => item.count < min.count ? item : min);
 
         if (weakestArea.count < 4) {
             msg += `\n최근 7일은 ${weakestArea.label} 쪽을 조금 더 챙기면 좋아요.`;
         } else {
-            msg += `\n전반적으로 고르게 잘 챙기고 있어요.`;
+            msg += runbickers ? '\n운동을 꾸준히 잘 챙기고 있어요.' : '\n전반적으로 고르게 잘 챙기고 있어요.';
         }
     }
 

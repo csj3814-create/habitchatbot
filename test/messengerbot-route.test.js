@@ -522,7 +522,8 @@ test('messengerbot keeps weight and glucose out of the group room', async () => 
                     exercise: { cardioList: [{ imageUrl: 'https://example.com/run.jpg' }] },
                     metrics: { weight: 71.4, glucose: 132 },
                     awardedPoints: { exercisePoints: 10 }
-                }]
+                }],
+                getUserProfile: async () => null
             },
             '../modules/userMapping': {
                 getMapping: async () => ({ googleUid: 'app-user-1' }),
@@ -703,6 +704,22 @@ test('messengerbot coach context skips the document saved by opening the app and
         assert.match(hidden, /마지막 기록일: 2026-12-02\n운동: 워치 운동 1건\n/);
         assert.doesNotMatch(hidden, /달리기|32분|5\.1km|9,200/);
     }
+});
+
+test('messengerbot tells the coach which tabs a Runbickers app member has', async () => {
+    const records = [{ date: '2026-12-02', exercise: { cardioList: [{}] }, awardedPoints: { exercisePoints: 10 } }];
+    const cover = (status) => async () => ({ partnerCover: { id: 'runbickers', status } });
+
+    const active = await promptFor(records, { getUserProfile: cover('active') });
+    assert.match(active, /런비커스 앱 사용 중/);
+    assert.match(active, /최근 3일 기록: 운동 1일/);
+    assert.doesNotMatch(active, /식단 \d일|마음 \d일/);
+    // 기록이 하나도 없어도 알려 준다.
+    assert.match(await promptFor([], { getUserProfile: cover('active') }), /런비커스 앱 사용 중/);
+
+    const released = await promptFor(records, { getUserProfile: cover('released') });
+    assert.doesNotMatch(released, /런비커스 앱 사용 중/);
+    assert.match(released, /식단 0일 \/ 운동 1일 \/ 마음 0일/);
 });
 
 test('messengerbot hands !식단, !운동 and !마음 the group-room privacy rule', async () => {

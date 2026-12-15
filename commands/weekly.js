@@ -2,9 +2,10 @@
  * !주간: 최근 7일(오늘 포함)과 그 앞 7일을 달력 날짜로 나눠 비교합니다.
  */
 
-const { getUserRecords } = require('../modules/appFirebase');
+const { getUserRecords, getUserProfile } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
+const { usesRunbickersApp } = require('../modules/runbickersApp');
 const {
     hasDiet,
     hasExercise,
@@ -73,6 +74,15 @@ async function handleWeekly(user, { todayStr = getKstDateStr() } = {}) {
         return `${displayName}님은 아직 앱 기록이 없어요.\n해빛스쿨 앱에서 첫 기록을 남긴 뒤 다시 확인해 보세요.`;
     }
 
+    // 못 읽으면 다른 회원과 같게 보인다.
+    let profile = null;
+    try {
+        profile = await getUserProfile(mapping.googleUid);
+    } catch (error) {
+        console.warn('[Weekly] Could not load the profile:', error.message);
+    }
+    const runbickers = usesRunbickersApp(profile);
+
     const endStr = resolveMemberToday(records, todayStr);
     const thisWeek = recordsInLastDays(records, 7, endStr);
     const current = countAreas(thisWeek);
@@ -80,19 +90,20 @@ async function handleWeekly(user, { todayStr = getKstDateStr() } = {}) {
 
     let msg = `${displayName}님의 주간 리포트 (${shortDate(shiftDateStr(endStr, -6))}~${shortDate(endStr)})`;
     msg += `\n──────────\n`;
-    msg += `식단: ${weeklyBar(current.diet)} ${trendLabel(current.diet, previous.diet)}\n`;
-    msg += `운동: ${weeklyBar(current.exercise)} ${trendLabel(current.exercise, previous.exercise)}\n`;
-    msg += `수면: ${weeklyBar(current.sleep)} ${trendLabel(current.sleep, previous.sleep)}\n`;
-    msg += `감사: ${weeklyBar(current.gratitude)} ${trendLabel(current.gratitude, previous.gratitude)}\n`;
-
+    // 런비커스 앱에는 식단·마음 탭이 없다. 그 분야는 두 주 안에 기록이 있을 때만(워치 잠 등) 보이고 목표로 권하지 않는다.
     const areas = [
-        { label: '식단', count: current.diet },
-        { label: '운동', count: current.exercise },
-        { label: '수면', count: current.sleep },
-        { label: '감사', count: current.gratitude }
-    ];
+        { label: '식단', key: 'diet' },
+        { label: '운동', key: 'exercise' },
+        { label: '수면', key: 'sleep' },
+        { label: '감사', key: 'gratitude' }
+    ].map(({ label, key }) => ({ label, count: current[key], previous: previous[key] }))
+        .filter(({ label, count, previous: before }) => !runbickers || label === '운동' || count > 0 || before > 0);
+    for (const { label, count, previous: before } of areas) {
+        msg += `${label}: ${weeklyBar(count)} ${trendLabel(count, before)}\n`;
+    }
+
     const strongest = areas.reduce((max, item) => item.count > max.count ? item : max);
-    const weakest = areas.reduce((min, item) => item.count < min.count ? item : min);
+    const weakest = areas.filter(({ label }) => !runbickers || label === '운동').reduce((min, item) => item.count < min.count ? item : min);
 
     // 「기록 없음」은 창 안에 문서가 하나도 없을 때만이다. 명상·체중만 있는 날처럼 네 분야에 안 드는
     // 기록이 있으면 막대는 0%여도 기록이 없다고 하지 않는다.

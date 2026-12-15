@@ -51,6 +51,7 @@ const {
     daysBetween
 } = require('../modules/statsHelpers');
 const { describeDayDiet } = require('../modules/dietGrades');
+const { usesRunbickersApp, COACH_NOTE } = require('../modules/runbickersApp');
 
 function normalizeCommand(rawMessage) {
     const trimmed = String(rawMessage || '').trim();
@@ -336,7 +337,13 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                 } else {
                     // 4건을 읽는다. 앱을 열기만 해도 걸음·워치 값이 오늘 문서로 저장돼(v507) 3건이면 그 문서가
                     // 한 자리를 차지한다.
-                    const recentRecords = await getUserRecords(mapping.googleUid, 4);
+                    // 공개 설정과 런비커스 앱 여부를 본다. 못 읽으면 null 이고 아래 세부를 가린다.
+                    const [recentRecords, profile] = await Promise.all([
+                        getUserRecords(mapping.googleUid, 4),
+                        getUserProfile(mapping.googleUid).catch(() => null)
+                    ]);
+                    const runbickers = usesRunbickersApp(profile);
+                    if (runbickers) appDataContext = `\n\n${COACH_NOTE}`;
                     if (recentRecords.length > 0) {
                         // 마지막 기록은 내용이 있는 날(기록한 날)이다. 자동 저장된 오늘 문서를 마지막 기록으로 보면
                         // 어제 열심히 기록한 회원에게 기록 없는 사람처럼 답했다.
@@ -350,11 +357,10 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                             const diet = describeDayDiet(latest);
 
                             // 식사 사진 수·등급과 워치 운동 시간·거리·걸음 수는 회원이 그 분야를 숨겼으면 넣지 않는다.
-                            // 코치 답이 방에 그대로 올라간다. 회원 설정은 그런 세부가 있을 때만 읽고, 못 읽으면 숨긴다.
+                            // 코치 답이 방에 그대로 올라간다. 회원 설정을 못 읽으면 숨긴다.
                             let hideDiet = false;
                             let hideExercise = false;
                             if (diet || hasPrivateExerciseDetails(latest)) {
-                                const profile = await getUserProfile(mapping.googleUid).catch(() => null);
                                 hideDiet = hidesInSharedRoom(latest, profile, 'hideDiet');
                                 hideExercise = hidesInSharedRoom(latest, profile, 'hideExercise');
                             }
@@ -378,14 +384,17 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                         const lastThreeDays = recordsInLastDays(recordedDays, 3, todayStr);
                         let recentLine = '최근 3일 기록 없음';
                         if (lastThreeDays.length > 0) {
-                            recentLine = `최근 3일 기록: 식단 ${countDays(lastThreeDays, hasDiet)}일 / ` +
-                                `운동 ${countDays(lastThreeDays, hasExercise)}일 / 마음 ${countDays(lastThreeDays, hasMind)}일`;
+                            const exerciseDays = `운동 ${countDays(lastThreeDays, hasExercise)}일`;
+                            recentLine = runbickers
+                                ? `최근 3일 기록: ${exerciseDays}`
+                                : `최근 3일 기록: 식단 ${countDays(lastThreeDays, hasDiet)}일 / ` +
+                                    `${exerciseDays} / 마음 ${countDays(lastThreeDays, hasMind)}일`;
                         } else if (latest) {
                             recentLine += `(마지막 기록 ${daysBetween(latest.date, todayStr)}일 전)`;
                         }
 
                         // 세부가 없어도(체중만 적은 날 등) 최근 3일 줄은 넘긴다.
-                        appDataContext = `\n\n[최근 앱 기록]\n${latest ? `마지막 기록일: ${latest.date}\n` : ''}` +
+                        appDataContext += `\n\n[최근 앱 기록]\n${latest ? `마지막 기록일: ${latest.date}\n` : ''}` +
                             [...parts, recentLine].join('\n');
                     }
                 }
