@@ -40,9 +40,10 @@ const SECRET_CODE = 'ZXCV7788';
 const LINKED_EMAIL = 'member@example.com';
 
 function loadGroupLink({ linkResult, existingMapping = null } = {}) {
-    const calls = { removed: 0, linkArgs: [] };
+    const calls = { removed: 0, linkArgs: [], counted: [] };
 
     const groupLink = loadWithMocks(GROUP_LINK_PATH, {
+        '../modules/botMetrics': { countBotEvent: (...args) => calls.counted.push(args) },
         '../modules/chatLink': {
             LINK_STEPS: require('../modules/chatLink').LINK_STEPS,
             linkByCode: async (args) => {
@@ -86,6 +87,17 @@ test('a moved link says so instead of pretending it was a fresh link', async () 
     assert.match(reply, /연결 완료/);
     assert.match(reply, /이전 닉네임/);
     assert.doesNotMatch(reply, new RegExp(SECRET_CODE, 'i'));
+});
+
+test('a code attempt counts only its outcome, not the code or the name', async () => {
+    const { groupLink, calls } = loadGroupLink({
+        linkResult: { ok: false, reason: 'expired', displayName: '민수' }
+    });
+
+    await groupLink.handleGroupLink(user, SECRET_CODE);
+    await groupLink.handleGroupLink(user, '');
+
+    assert.deepEqual(calls.counted, [['links', 'expired']]);
 });
 
 test('each failure reason gets its own distinct guidance', async () => {

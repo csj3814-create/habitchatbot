@@ -52,6 +52,7 @@ const {
 } = require('../modules/statsHelpers');
 const { describeDayDiet } = require('../modules/dietGrades');
 const { usesRunbickersApp, COACH_NOTE } = require('../modules/runbickersApp');
+const { countBotEvent } = require('../modules/botMetrics');
 
 function normalizeCommand(rawMessage) {
     const trimmed = String(rawMessage || '').trim();
@@ -145,6 +146,50 @@ function isLinkCommand(command) {
     );
 }
 
+// 사용 횟수에 적는 이름. 같은 일을 하는 다른 말은 !명령어 에 적힌 이름 하나로 모은다.
+const COMMAND_ALIASES = {
+    오늘: ['오늘'],
+    내습관: ['내습관', '기록', '내기록'],
+    주간: ['주간', '주간리포트'],
+    현황: ['현황', '클래스', '우리반'],
+    연결해제: ['연결해제', '등록해제', '연결 해제', '등록 해제'],
+    내코드: ['내코드'],
+    공유: ['공유', '인증공유'],
+    해빛: ['해빛', '햇빛'],
+    명상: ['명상'],
+    이야기: ['이야기'],
+    해빛기록: ['해빛기록', '하루기록'],
+    해빛영상: ['해빛영상', '하루영상'],
+    안내: ['안내', '시작', '가이드', '도움말'],
+    앱: ['앱'],
+    명령어: ['명령어'],
+    순위: ['순위', '주간순위', '랭킹'],
+    업데이트: ['업데이트'],
+    식단: ['식단'],
+    운동: ['운동'],
+    마음: ['마음']
+};
+const COMMAND_NAME_BY_ALIAS = new Map(
+    Object.entries(COMMAND_ALIASES).flatMap(([name, aliases]) => aliases.map((alias) => [alias, name]))
+);
+const FREE_QUESTION = '자유질문';
+
+/** 명령 → 세는 이름. 정해진 이름만 돌려주고, 회원이 적은 글은 돌려주지 않는다. */
+function resolveCommandName(command) {
+    const name = COMMAND_NAME_BY_ALIAS.get(command);
+    if (name) return name;
+    if (isLinkCommand(command)) return '연결';
+    if (command === '친구' || command.startsWith('친구 ')) return '친구';
+    if (isHbtCommand(command)) return 'HBT';
+    if (isYoutubeRecommendationCommand(command)) return '영상추천';
+    const bestRecordsPeriod = resolveBestRecordsPeriod(command);
+    if (bestRecordsPeriod) return bestRecordsPeriod === 'week' ? '지난주베스트' : '지난달베스트';
+    return FREE_QUESTION;
+}
+
+// 방의 예약 알림(!오늘 등)은 이 이름으로 온다(messengerbot_script.js OPEN_CHAT_BOT_NAME). 회원이 쓴 수와 따로 센다.
+const OPEN_CHAT_BOT_NAME = '오픈채팅봇';
+
 /**
  * NOTE ON ROOM SCOPING — read before adding anything room-sensitive here.
  *
@@ -196,6 +241,7 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
 
         try {
             const { command, args, trimmed } = normalizeCommand(msg);
+            countBotEvent(sender === OPEN_CHAT_BOT_NAME ? 'scheduled' : 'commands', resolveCommandName(command));
 
             if (command === '오늘') {
                 return res.json({ reply: await handleToday(getDisplayName(user)) });
@@ -444,4 +490,4 @@ ${LENGTH_DIRECTIVE}
     return router;
 }
 
-module.exports = { createMessengerbotRouter, createSenderLimiter };
+module.exports = { createMessengerbotRouter, createSenderLimiter, resolveCommandName };

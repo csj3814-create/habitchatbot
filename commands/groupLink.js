@@ -8,6 +8,7 @@
 
 const { linkByCode, LINK_STEPS } = require('../modules/chatLink');
 const { getMapping, removeMapping, getDisplayName } = require('../modules/userMapping');
+const { countBotEvent } = require('../modules/botMetrics');
 
 const UNLINK_KEYWORDS = new Set(['해제', '연결해제', '연결 해제']);
 
@@ -91,6 +92,7 @@ async function handleGroupLink(user, args) {
     }
 
     const result = await linkByCode({ user, code: input, linkSource: 'messengerbot-code' });
+    countBotEvent('links', result.reason);
 
     return result.ok ? buildSuccessMessage(result) : buildFailureMessage(result);
 }

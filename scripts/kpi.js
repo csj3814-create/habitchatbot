@@ -13,6 +13,7 @@
  * 2. 연결 코드: 코드를 쓰면 앱 문서에서 발급 시각이 지워지고 사용 시각만 남는다. 그래서
  *    「7일 안 사용」+「7일 안 발급, 아직 안 씀」을 발급 수의 근사로 본다.
  * 3. 연결 회원의 최근 7일 기록일: !내습관과 같은 판정(statsHelpers). 보관(탈퇴 유예) 회원은 뺀다.
+ * 4. 명령 사용 수: 서버가 날짜별로 더해 둔 횟수(modules/botMetrics.js). 이름 없는 횟수뿐이다.
  */
 
 const path = require('path');
@@ -23,6 +24,8 @@ const {
     getKstDateStr,
     shiftDateStr
 } = require('../modules/statsHelpers');
+
+const { METRICS_ROOT } = require('../modules/botMetrics');
 
 const DAYS = 7;
 
@@ -146,6 +149,33 @@ function formatReport(todayStr, window, links, codes, activity) {
     return lines.join('\n');
 }
 
+/** bot_metrics 의 { 날짜: { bucket: { name: 횟수 } } } → bucket 별 합계와 기록이 있는 날 수. */
+function summarizeUsage(metricsByDate) {
+    const totals = { commands: {}, scheduled: {}, links: {} };
+    const dates = Object.values(metricsByDate || {});
+    for (const buckets of dates) {
+        for (const [bucket, total] of Object.entries(totals)) {
+            for (const [name, count] of Object.entries(buckets?.[bucket] || {})) {
+                total[name] = (total[name] || 0) + count;
+            }
+        }
+    }
+    return { days: dates.length, ...totals };
+}
+
+function formatUsage(usage) {
+    const sum = (counts) => Object.values(counts).reduce((a, b) => a + b, 0);
+    const list = (counts) => Object.entries(counts)
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, count]) => `${name} ${count}`)
+        .join(', ') || '없음';
+    return [
+        `명령 사용(횟수가 있는 ${usage.days}일): ${sum(usage.commands)}번 (${list(usage.commands)})`,
+        `예약 알림: ${sum(usage.scheduled)}번 (${list(usage.scheduled)})`,
+        `연결 코드 결과: ${list(usage.links)}`
+    ].join('\n');
+}
+
 async function main() {
     const todayStr = process.argv[2] || getKstDateStr();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) {
@@ -164,13 +194,14 @@ async function main() {
     if (!appDb) throw new Error('앱 Firestore 에 연결하지 못했어요.');
 
     const fromTimestamp = admin.firestore.Timestamp.fromMillis(window.fromMs);
-    const [mappingSnapshot, usedSnapshot, generatedSnapshot, logSnapshot, holdSnapshot] = await Promise.all([
+    const [mappingSnapshot, usedSnapshot, generatedSnapshot, logSnapshot, holdSnapshot, metricsSnapshot] = await Promise.all([
         admin.database().ref('user_mappings').once('value'),
         appDb.collection('users').where('chatbotLinkCodeLastUsedAt', '>=', new Date(window.fromMs).toISOString()).get(),
         appDb.collection('users').where('chatbotLinkCodeGeneratedAt', '>=', fromTimestamp).get(),
         appDb.collection('daily_logs').where('date', '>=', window.from).where('date', '<=', window.to)
             .select('userId', 'date', 'awardedPoints', 'diet', 'exercise', 'sleepAndMind').get(),
-        appDb.collection('account_holds').select().get()
+        appDb.collection('account_holds').select().get(),
+        admin.database().ref(METRICS_ROOT).orderByKey().startAt(window.from).endAt(window.to).once('value')
     ]);
 
     const userDocs = new Map();
@@ -185,6 +216,7 @@ async function main() {
     );
 
     console.log(formatReport(todayStr, window, links, codes, activity));
+    console.log(formatUsage(summarizeUsage(metricsSnapshot.val())));
 }
 
 if (require.main === module) {
@@ -196,4 +228,4 @@ if (require.main === module) {
         });
 }
 
-module.exports = { buildWindow, summarizeLinks, summarizeLinkCodes, summarizeLinkedActivity, formatReport };
+module.exports = { buildWindow, summarizeLinks, summarizeLinkCodes, summarizeLinkedActivity, formatReport, summarizeUsage, formatUsage };
