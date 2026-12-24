@@ -1,17 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { handleGames, ARCADE_DOOR_URL } = require('../commands/games');
+const { handleGames, isGameCommand, GAMES } = require('../commands/games');
 
-const LINEUP = {
-    slots: [
-        { slug: 'neon-glide', title: 'NEON GLIDE', gameId: 'id-neon' },
-        { slug: 'diner', title: 'Haebit Diner', gameId: 'id-diner' },
-        { slug: 'brand-new', title: 'BRAND NEW', gameId: 'id-new' }
-    ]
-};
+const DAY_MS = 86400000;
+const LIVE = { games: GAMES.map(({ slug }) => ({ slug, id: `id-${slug}` })) };
+const LINEUP = { slots: [{ slug: 'neon-glide' }, { slug: 'latchline' }, { slug: 'lighthouse' }] };
+const BOARD = { top: [{ name: '해빛이', best: 12431 }, { name: '둘째', best: 3 }] };
 
-/** 주소별 답. 함수면 부르고, 없으면 500. */
+/** 주소에 든 말로 답을 고른다. 함수면 부르고, 없으면 500. */
 function fakeFetch(answers) {
     const asked = [];
     const fetchImpl = async (url) => {
@@ -24,63 +21,114 @@ function fakeFetch(answers) {
     return { fetchImpl, asked };
 }
 
-test('!게임 shows each game with who leads today, and one link', async () => {
-    const { fetchImpl, asked } = fakeFetch({
-        '/api/daily': LINEUP,
-        'id-neon': { top: [{ name: '해빛이', best: 12431 }, { name: '둘째', best: 3 }] },
-        'id-diner': { top: [] },
-        'id-new': { top: [{ name: 'p0123456789ab', best: 7 }] }
-    });
-    const reply = await handleGames({ fetchImpl });
+const site = (more = {}) => fakeFetch({ '/api/recommend': LIVE, '/api/daily': LINEUP, '/api/leaderboard': BOARD, ...more });
 
-    assert.match(reply, /▪ NEON GLIDE\n.+\n👑 해빛이 12,431점\n/);
-    assert.match(reply, /▪ 해빛 식당\n.+\n👑 1위 자리가 비어 있어요\n/);
-    assert.match(reply, /▪ BRAND NEW\n👑 이름 없는 고수 7점\n/);
+test('every live game of ours takes its day, and the day turns at 9 in Korea', async () => {
+    const { fetchImpl } = site();
+    const start = Date.parse('2026-12-24T00:00:00Z');
+    const titleAt = async (now) => (await handleGames('', { fetchImpl, now })).match(/^🎮 오늘 같이 할 게임: (.+)$/m)[1];
+
+    const week = [];
+    for (let day = 0; day < GAMES.length; day += 1) week.push(await titleAt(start + day * DAY_MS));
+    assert.deepEqual([...week].sort(), GAMES.map(({ title }) => title).sort());
+    assert.equal(await titleAt(start + DAY_MS - 1), week[0]);
+});
+
+test('every reply fits before the KakaoTalk fold, has one link and speaks of no prizes', async () => {
+    const longName = { top: [{ name: '가'.repeat(30), best: 123456789 }] };
+    for (const lineup of [LINEUP, { slots: GAMES }, { slots: [] }]) {
+        const { fetchImpl } = site({ '/api/daily': lineup, '/api/leaderboard': longName });
+        for (const { names, title } of GAMES) {
+            const reply = await handleGames(names[0], { fetchImpl });
+            assert.ok(reply.startsWith(`🎮 ${title}\n`), title);
+            assert.equal(reply.match(/https?:\/\/\S+/g).length, 1);
+            for (const other of GAMES) assert.ok(reply.includes(other.title), `${title} should name ${other.title}`);
+            assert.ok(reply.length < 480, `${title}: ${reply.length}`);
+            assert.doesNotMatch(reply, /포인트|HBT|\dP\b|상금|상품|undefined|null|false/);
+        }
+    }
+});
+
+test("a game in today's lineup opens the shared round and shows today's leader", async () => {
+    const { fetchImpl, asked } = site();
+    const reply = await handleGames('네온', { fetchImpl });
+    assert.match(reply, /👑 오늘 1위 해빛이 12,431점\n/);
+    assert.match(reply, /모두 같은 판이에요/);
+    assert.match(reply, /\/neon-glide\?lang=ko&daily=1&utm_source=haebit-room\n/);
     assert.doesNotMatch(reply, /둘째/);
-    assert.deepEqual(reply.match(/https?:\/\/\S+/g), [ARCADE_DOOR_URL]);
-    // 카톡은 500자쯤에서 접는다. 링크가 아래쪽에 있어 접히면 안 보인다.
-    assert.ok(reply.length < 480, `${reply.length}`);
-    // 게임 결과로 포인트나 HBT 를 준다고 읽힐 말을 넣지 않는다.
-    assert.doesNotMatch(reply, /포인트|HBT|\dP\b|상금|상품/);
-    assert.equal(asked.length, 4);
+    assert.ok(asked.some((url) => url.includes('gameId=id-neon-glide&board=today')));
+});
+
+test('other games show the best record and how to play together', async () => {
+    const { fetchImpl, asked } = site();
+    const reply = await handleGames('THIRDSUN', { fetchImpl });
+    assert.match(reply, /👑 최고 기록 해빛이 12,431점\n/);
+    assert.match(reply, /「친구 부르기」/);
+    assert.match(reply, /\/third-sun\?lang=ko&utm_source=haebit-room\n/);
+    assert.ok(asked.some((url) => url.includes('gameId=id-third-sun&board=all')));
+});
+
+test('the lighthouse has no round of the day even when it is in the lineup', async () => {
+    const { fetchImpl } = site();
+    const reply = await handleGames('등대섬', { fetchImpl });
+    assert.match(reply, /👑 최고 기록/);
+    assert.doesNotMatch(reply, /daily=1|모두 같은 판이에요/);
+});
+
+test('an empty board: today asks for the first player, a game without scores says nothing', async () => {
+    const { fetchImpl } = site({ '/api/leaderboard': { top: [] } });
+    assert.match(await handleGames('네온', { fetchImpl }), /👑 오늘 1위 자리가 비어 있어요/);
+    assert.doesNotMatch(await handleGames('정원', { fetchImpl }), /👑/);
 });
 
 test('a board that cannot be read is left out, not called empty', async () => {
-    const { fetchImpl } = fakeFetch({
-        '/api/daily': LINEUP,
-        'id-neon': () => { throw new Error('timeout'); },
-        'id-diner': { unexpected: true },
-        'id-new': { top: [{ name: '해빛이', best: 7 }] }
-    });
-    const reply = await handleGames({ fetchImpl });
-    assert.match(reply, /▪ NEON GLIDE\n[^👑\n]+\n\n▪ 해빛 식당\n[^👑\n]+\n\n▪ BRAND NEW\n👑 해빛이 7점/u);
-    assert.doesNotMatch(reply, /비어 있어요/);
+    for (const board of [undefined, { unexpected: true }, () => { throw new Error('timeout'); }]) {
+        const { fetchImpl } = site({ '/api/leaderboard': board });
+        assert.doesNotMatch(await handleGames('네온', { fetchImpl }), /👑/);
+    }
 });
 
-test('the lighthouse has no score board, so no leader is shown', async () => {
-    const { fetchImpl, asked } = fakeFetch({
-        '/api/daily': { slots: [{ slug: 'lighthouse', title: 'Lighthouse Island', gameId: 'id-light' }] },
-        'id-light': { top: [] }
-    });
-    const reply = await handleGames({ fetchImpl });
-    assert.match(reply, /▪ 등대섬/);
-    assert.doesNotMatch(reply, /👑/);
-    assert.equal(asked.length, 1);
+test('a nickname cannot become a link or break the lines, and automatic names are not shown', async () => {
+    const named = (name) => site({ '/api/leaderboard': { top: [{ name, best: 1 }] } });
+    assert.match(await handleGames('네온', named('evil.com\n공지')), /👑 오늘 1위 evil com 공지 1점\n/);
+    assert.match(await handleGames('네온', named('p0123456789ab')), /👑 오늘 1위 이름 없는 고수 1점\n/);
 });
 
-test('a nickname cannot become a link or break the lines', async () => {
-    const { fetchImpl } = fakeFetch({
-        '/api/daily': { slots: [LINEUP.slots[0]] },
-        'id-neon': { top: [{ name: 'evil.com\n공지', best: 1 }] }
+test('games that are not live or not ours stay out of the room', async () => {
+    const { fetchImpl } = site({
+        '/api/recommend': { games: [{ slug: 'someone-elses', id: 'x', title: 'BUY COINS' }, { slug: 'diner', id: 'id-diner' }, { slug: 'garden', id: 'id-garden' }] }
     });
-    assert.match(await handleGames({ fetchImpl }), /👑 evil com 공지 1점/);
+    const reply = await handleGames('등대섬', { fetchImpl, now: 0 });
+    assert.match(reply, /못 찾았어요/);
+    assert.match(reply, /오늘 같이 할 게임: 해빛 식당/);
+    assert.match(reply, /다른 게임: 해빛 정원\n/);
+    assert.doesNotMatch(reply, /BUY COINS|등대섬/);
 });
 
-test('when the game site is down the room still gets the link', async () => {
-    for (const daily of [undefined, { slots: [] }, () => { throw new Error('down'); }]) {
-        const { fetchImpl } = fakeFetch({ '/api/daily': daily });
-        const reply = await handleGames({ fetchImpl });
-        assert.match(reply, /오늘의 게임은 여기서/);
-        assert.ok(reply.endsWith(ARCADE_DOOR_URL));
+test('the reply for an unknown name also fits before the fold on every day', async () => {
+    const { fetchImpl } = site({ '/api/leaderboard': { top: [{ name: '가'.repeat(30), best: 123456789 }] } });
+    for (let day = 0; day < GAMES.length; day += 1) {
+        const reply = await handleGames('모르는이름', { fetchImpl, now: day * DAY_MS });
+        assert.ok(reply.length < 480, `${reply.length}`);
+    }
+});
+
+test('a game name after the command is a pick, a question is left to the coach', () => {
+    for (const command of ['게임', '오늘의게임', '게임 식당', '게임 해빛 정원', '게임 neon glide', '게임 추천']) assert.ok(isGameCommand(command), command);
+    for (const command of ['게임 중독이 걱정돼요', '게임중독', '게임하면 눈이 아파요', '식당']) assert.ok(!isGameCommand(command), command);
+});
+
+test('what the member typed is never repeated in the room', async () => {
+    const { fetchImpl } = site();
+    assert.doesNotMatch(await handleGames('이상한말', { fetchImpl }), /이상한말/);
+});
+
+test('when the game site does not answer the room still gets a game and its link', async () => {
+    for (const list of [undefined, { games: [] }, () => { throw new Error('down'); }]) {
+        const { fetchImpl } = fakeFetch({ '/api/recommend': list });
+        const reply = await handleGames('', { fetchImpl });
+        assert.match(reply, /🎮 오늘 같이 할 게임: /);
+        assert.match(reply, /https:\/\/game\.habitschool\.kr\//);
+        assert.doesNotMatch(reply, /👑/);
     }
 });

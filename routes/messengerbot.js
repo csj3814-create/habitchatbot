@@ -31,7 +31,7 @@ const {
 const { handleYoutubeRecommendation } = require('../commands/youtubeRecommendation');
 const { handleChangelog } = require('../commands/changelog');
 const { handleHbt, isHbtCommand } = require('../commands/hbt');
-const { handleGames } = require('../commands/games');
+const { handleGames, isGameCommand } = require('../commands/games');
 const { getUserRecords, getUserProfile, hidesInSharedRoom } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const {
@@ -182,6 +182,7 @@ function resolveCommandName(command) {
     if (name) return name;
     if (isLinkCommand(command)) return '연결';
     if (command === '친구' || command.startsWith('친구 ')) return '친구';
+    if (isGameCommand(command)) return '게임';
     if (isHbtCommand(command)) return 'HBT';
     if (isYoutubeRecommendationCommand(command)) return '영상추천';
     const bestRecordsPeriod = resolveBestRecordsPeriod(command);
@@ -342,8 +343,8 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
                 return res.json({ reply: await handleChangelog() });
             }
 
-            if (command === '게임' || command === '오늘의게임') {
-                return res.json({ reply: await handleGames() });
+            if (isGameCommand(command)) {
+                return res.json({ reply: await handleGames(args) });
             }
 
             if (isHbtCommand(command)) {

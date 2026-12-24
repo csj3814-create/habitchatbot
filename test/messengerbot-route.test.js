@@ -76,7 +76,7 @@ function buildRouterMocks(overrides = {}) {
                 room
             })
         },
-        '../commands/games': { handleGames: async () => 'GAMES' },
+        '../commands/games': { handleGames: async (wanted) => `GAMES:${wanted}`, isGameCommand: require('../commands/games').isGameCommand },
         '../commands/today': { handleToday: async () => 'TODAY' },
         '../commands/myHabits': { handleMyHabits: async () => 'HABITS' },
         '../commands/weekly': { handleWeekly: async () => 'WEEKLY' },
@@ -1489,4 +1489,12 @@ test('messengerbot keeps a long emergency answer whole but still trims other lon
     const trimmed = await ask(ordinary);
     assert.ok(trimmed.length <= 480, `ordinary length ${trimmed.length}`);
     assert.ok(trimmed.endsWith('좋아요.'));
+});
+
+test('!게임 passes on the name after it, and the scheduled notice passes none', async () => {
+    const { createMessengerbotRouter } = loadWithMocks(path.join(__dirname, '..', 'routes', 'messengerbot.js'), buildRouterMocks());
+    const router = createMessengerbotRouter({ getChatSession: () => { throw new Error('should not ask Gemini'); }, senderLimit: { max: 1000 } });
+    const send = async (msg, sender) => (await postJsonToRouter(router, { room: 'r', msg, sender, isGroupChat: false })).json.reply;
+    assert.equal(await send('!게임', '오픈채팅봇'), 'GAMES:');
+    assert.equal(await send('!게임 해빛 식당', '회원'), 'GAMES:해빛 식당');
 });

@@ -65,6 +65,8 @@ test('every command the route answers has a name to count', async () => {
 test('what a member types never becomes a name', () => {
     assert.equal(resolveCommandName('연결 abcd1234'), '연결');
     assert.equal(resolveCommandName('연결 해제'), '연결해제');
+    assert.equal(resolveCommandName('게임 식당'), '게임');
+    assert.equal(resolveCommandName('게임 중독이 걱정돼요'), FREE_QUESTION);
     assert.equal(resolveCommandName('친구 abc123'), '친구');
     assert.equal(resolveCommandName('지난주베스트'), '지난주베스트');
     assert.equal(resolveCommandName('요즘 잠이 안 와요'), FREE_QUESTION);
