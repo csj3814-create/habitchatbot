@@ -31,6 +31,7 @@ const {
 const { handleYoutubeRecommendation } = require('../commands/youtubeRecommendation');
 const { handleChangelog } = require('../commands/changelog');
 const { handleHbt, isHbtCommand } = require('../commands/hbt');
+const { handleGames } = require('../commands/games');
 const { getUserRecords, getUserProfile, hidesInSharedRoom } = require('../modules/appFirebase');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const {
@@ -167,7 +168,8 @@ const COMMAND_ALIASES = {
     업데이트: ['업데이트'],
     식단: ['식단'],
     운동: ['운동'],
-    마음: ['마음']
+    마음: ['마음'],
+    게임: ['게임', '오늘의게임']
 };
 const COMMAND_NAME_BY_ALIAS = new Map(
     Object.entries(COMMAND_ALIASES).flatMap(([name, aliases]) => aliases.map((alias) => [alias, name]))
@@ -338,6 +340,10 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
 
             if (command === '업데이트') {
                 return res.json({ reply: await handleChangelog() });
+            }
+
+            if (command === '게임' || command === '오늘의게임') {
+                return res.json({ reply: await handleGames() });
             }
 
             if (isHbtCommand(command)) {

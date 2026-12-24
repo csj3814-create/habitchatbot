@@ -76,6 +76,7 @@ function buildRouterMocks(overrides = {}) {
                 room
             })
         },
+        '../commands/games': { handleGames: async () => 'GAMES' },
         '../commands/today': { handleToday: async () => 'TODAY' },
         '../commands/myHabits': { handleMyHabits: async () => 'HABITS' },
         '../commands/weekly': { handleWeekly: async () => 'WEEKLY' },
@@ -353,7 +354,7 @@ test('every command !명령어 lists, and every alias, is answered without askin
 
     const list = (await send('!명령어')).json.reply;
     const listed = [...list.split('궁금한 것은')[0].matchAll(/!([가-힣A-Za-z]+)/g)].map((match) => match[1]);
-    for (const name of ['HBT', '업데이트', '순위', '식단', '연결', '명상', '지난달베스트']) {
+    for (const name of ['게임', 'HBT', '업데이트', '순위', '식단', '연결', '명상', '지난달베스트']) {
         assert.ok(listed.includes(name), `!명령어 should list !${name}`);
     }
     // 카톡은 500자쯤에서 「전체보기」로 접는다.
