@@ -59,13 +59,13 @@ test('a game comes with its best record, how to play together and its short addr
 
 test('the games inside the garden are games of their own while the garden is live', async () => {
     const { fetchImpl } = site();
-    for (const [wanted, title, path] of [['달리기', '해빛 달리기', 'run'], ['정원 알까기', '해빛 알까기', 'flick'], ['해빛 정원 낚시', '해빛 낚시', 'fish'], ['해빛 정원', '해빛 정원', 'garden']]) {
+    for (const [wanted, title, path] of [['달리기', '해빛 달리기', 'run'], ['정원 알까기', '해빛 알까기', 'flick'], ['해빛 정원 낚시', '해빛 낚시', 'fish'], ['정원 발굴', '해빛 발굴', 'dig'], ['모래 거인 발굴', '모래 거인', 'sand'], ['해빛 정원', '해빛 정원', 'garden']]) {
         const reply = await handleGames(wanted, { fetchImpl });
         assert.ok(reply.startsWith(`🎮 ${title}\n`), wanted);
         assert.ok(reply.includes(`https://game.habitschool.kr/${path}\n`), path);
     }
     const without = site({ '/api/recommend': { games: LIVE.games.filter(({ slug }) => slug !== 'garden') } });
-    assert.doesNotMatch(await handleGames('', without), /달리기|알까기|낚시|정원/);
+    assert.doesNotMatch(await handleGames('', without), /달리기|알까기|낚시|해빛 발굴|정원/);
 });
 
 test('LATCHLINE is live at the game site but is not named in the room', async () => {
@@ -98,8 +98,8 @@ test('games that are not live or not ours stay out of the room', async () => {
     });
     const reply = await handleGames('등대섬', { fetchImpl, now: 0 });
     assert.match(reply, /못 찾았어요/);
-    assert.match(reply, /오늘 같이 할 게임: 해빛 식당/);
-    assert.match(reply, /다른 게임: WIREBELL\n/);
+    assert.match(reply, /오늘 같이 할 게임: WIREBELL/);
+    assert.match(reply, /다른 게임: 해빛 식당\n/);
     assert.doesNotMatch(reply, /BUY COINS|등대섬/);
 });
 

@@ -16,32 +16,18 @@ const DAY_MS = 86400000;
 
 // 우리가 만든 게임만 적는다. 게임 사이트에는 남이 올린 게임도 공개될 수 있어, 여기 없는 게임은 방에 알리지 않는다.
 // 새 게임이 나오면 여기에 한 칸을 더한다. title·hook 은 게임 사이트 lib/game-art.ts 와 lib/game-parts.ts 를 줄인 것이고,
-// together 는 게임 안에 실제로 있는 단추와 규칙만 적는다(2026-12-24 각 게임 코드로 확인).
+// together 는 게임 안에 실제로 있는 단추와 규칙만 적는다(2026-12-25 각 게임 코드로 확인).
 // path 는 게임 사이트의 짧은 주소다. 없으면 slug 가 주소다. slug 가 garden 인 놀이는 해빛 정원 안에 있어,
 // 정원이 공개된 동안 함께 나온다. 비슷한 게임이 며칠씩 이어지지 않게 섞어 두었다.
 // LATCHLINE 은 재미가 떨어져 뺐다(2026-12-24 사용자 결정).
 const GAMES = [
     {
-        slug: 'diner',
-        title: '해빛 식당',
-        names: ['식당', 'diner'],
-        hook: '아침에 장 보고, 점심 러시를 버티며 월세를 벌어요',
-        together: '하루 장사를 마치면 「오늘의 러시」가 열려요. 모두 같은 손님을 받으니 누가 많이 버나 겨뤄요.'
-    },
-    {
-        slug: 'garden',
-        path: 'run',
-        title: '해빛 달리기',
-        names: ['달리기', 'run'],
-        hook: '하늘 섬 길을 달리며 꽃잎과 씨앗을 모아요'
-    },
-    {
         slug: 'sand-giant',
         path: 'sand',
         title: '모래 거인',
-        names: ['모래', '거인', '발굴', 'sand'],
-        hook: '모래에 묻힌 청동 거인을 살살 털어 깨워요',
-        together: '거인을 깨우면 「오늘의 90초 발굴」이 열려요. 모두 같은 벽화를 파니 점수로 겨뤄요.'
+        names: ['모래', '거인', 'sand'],
+        hook: '모래에 묻힌 청동 거인의 눈, 손, 심장을 차례로 깨워요',
+        together: '거인이 눈을 뜨면 「오늘의 90초 발굴」이 열려요. 모두 같은 벽화를 파니 점수로 겨뤄요.'
     },
     {
         slug: 'neon-glide',
@@ -93,6 +79,28 @@ const GAMES = [
         title: 'WIREBELL',
         names: ['와이어', 'wire'],
         hook: '줄 사이를 날며 튕기면 비행이 노래가 돼요'
+    },
+    {
+        slug: 'garden',
+        path: 'dig',
+        title: '해빛 발굴',
+        names: ['발굴', '공룡', 'dig'],
+        hook: '숫자를 읽어 땅속 뼈를 찾고, 공룡 열 마리를 맞춰요',
+        together: '땅 상태는 날마다 바뀌고 모두에게 같아요. 누가 공룡을 더 많이 맞추나 겨뤄요.'
+    },
+    {
+        slug: 'diner',
+        title: '해빛 식당',
+        names: ['식당', 'diner'],
+        hook: '아침에 장 보고, 점심 러시를 버티며 월세를 벌어요',
+        together: '하루 장사를 마치면 「오늘의 러시」가 열려요. 모두 같은 손님을 받으니 누가 많이 버나 겨뤄요.'
+    },
+    {
+        slug: 'garden',
+        path: 'run',
+        title: '해빛 달리기',
+        names: ['달리기', 'run'],
+        hook: '하늘 섬 길을 달리며 꽃잎과 씨앗을 모아요'
     }
 ];
 
@@ -143,11 +151,11 @@ const gameUrl = ({ slug, path = slug }) => `${ARCADE_URL}/${path}`;
 
 const squash = (text) => text.toLowerCase().replace(/\s+/g, '');
 
-/** 「정원 낚시」처럼 둘이 맞으면 정원 안의 그 놀이를 고른다. */
+/** 「정원 낚시」처럼 둘이 맞으면 정원 안의 그 놀이를 고른다. 「모래 거인 발굴」은 모래 거인이다. */
 function findGame(games, wanted) {
     const text = squash(wanted);
     const matches = games.filter(({ names }) => names.some((name) => text.includes(name)));
-    return matches.find(({ slug, path }) => slug === 'garden' && path) || matches[0];
+    return matches.find(({ slug, path }) => slug === matches[0].slug && path) || matches[0];
 }
 
 /**
