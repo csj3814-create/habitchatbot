@@ -12,6 +12,7 @@
  * (/, /health) 뒤에 둔다. 공유 코드 모양이 아니면 next() 로 넘긴다.
  */
 
+const { createHash } = require('node:crypto');
 const { Router } = require('express');
 const rateLimit = require('express-rate-limit');
 
@@ -27,6 +28,14 @@ function createDefaultLimiters() {
             standardHeaders: true,
             legacyHeaders: false,
             message: '<h1>잠시 후 다시 시도해 주세요.</h1>'
+        }),
+        // 한 번 보는 데 조각 요청이 여러 번 온다. 같은 통신사 주소를 쓰는 회원들이 함께 봐도 막히지 않게 따로 센다.
+        mp4: rateLimit({
+            windowMs: 60 * 1000,
+            max: 240,
+            standardHeaders: true,
+            legacyHeaders: false,
+            message: 'try-again-later'
         }),
         video: rateLimit({
             windowMs: 10 * 60 * 1000,
@@ -83,6 +92,35 @@ function createServableCheck(deps, { ttlMs = VISIBILITY_CHECK_TTL_MS, now = Date
         }, forget);
         return entry.promise;
     };
+}
+
+/**
+ * 완성 영상을 보낸다. iOS(Safari, 카카오톡 안 브라우저)는 영상을 조각(Range)으로 달라고 하고, 206 으로 답하지
+ * 않는 서버의 영상은 재생하지 않는다. 조각을 여러 개 달라는 요청에는 전체를 보낸다(RFC 9110 이 허용).
+ */
+function sendVideo(req, res, video) {
+    // 조각마다 같은 값이어야 브라우저가 한 영상의 조각으로 잇는다. express 가 붙이면 조각마다 달라진다.
+    const etag = `"${createHash('sha1').update(video).digest('base64url')}"`;
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('ETag', etag);
+    res.setHeader('Content-Disposition', 'inline; filename="haebit-2days.mp4"');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    // If-Range: 그사이 영상을 새로 만들었으면 앞 조각과 이어지지 않으므로 전체를 다시 보낸다.
+    const ifRange = req.get('If-Range');
+    const ranges = req.method === 'GET' && (!ifRange || ifRange === etag) ? req.range(video.length) : undefined;
+    if (ranges === -1) {
+        res.setHeader('Content-Range', `bytes */${video.length}`);
+        return res.status(416).end();
+    }
+    if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+        const [{ start, end }] = ranges;
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${video.length}`);
+        return res.status(206).send(video.subarray(start, end + 1));
+    }
+    return res.status(200).send(video);
 }
 
 function createPublicShareRouter(overrides = {}) {
@@ -169,7 +207,7 @@ function createPublicShareRouter(overrides = {}) {
         return res.status(200).json(deps.getHaebitVideoJobStatus(shareCode));
     });
 
-    router.get('/v/:shareCode.mp4', limiters.share, async (req, res) => {
+    router.get('/v/:shareCode.mp4', limiters.mp4, async (req, res) => {
         const shareCode = readShareCode(req);
         if (!HAEBIT_SHARE_CODE_PATTERN.test(shareCode)) {
             return res.status(404).send('not-found');
@@ -187,12 +225,7 @@ function createPublicShareRouter(overrides = {}) {
             return res.redirect(302, `/video/${encodeURIComponent(shareCode)}`);
         }
 
-        res.setHeader('Content-Type', 'video/mp4');
-        res.setHeader('Content-Length', video.length);
-        res.setHeader('Content-Disposition', 'inline; filename="haebit-2days.mp4"');
-        res.setHeader('Cache-Control', 'private, max-age=300');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        return res.status(200).send(video);
+        return sendVideo(req, res, video);
     });
 
     router.get('/:shareCode', limiters.share, handleHaebitSharePage);

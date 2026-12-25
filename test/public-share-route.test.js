@@ -8,7 +8,7 @@ const { createPublicShareRouter } = require('../routes/publicShare');
 
 const CODE = 'abc123XY';
 const pass = (req, res, next) => next();
-const NO_LIMITS = { share: pass, video: pass, status: pass };
+const NO_LIMITS = { share: pass, mp4: pass, video: pass, status: pass };
 
 async function serve(overrides) {
     const app = express();
@@ -136,6 +136,76 @@ test('the mp4 is served only while it still matches what is public', async (t) =
 
     result = new Error('firestore down');
     assert.equal((await app.get(`/v/${CODE}.mp4`)).status, 503);
+});
+
+test('the mp4 is sent in pieces, as iOS asks for it', async (t) => {
+    let video = Buffer.from('0123456789');
+    const app = await serve({
+        visibilityCheck: { ttlMs: 0 },
+        getHaebitVideoPayload: async () => ({}),
+        getServableHaebitVideo: async () => video
+    });
+    t.after(app.close);
+    const ask = async (headers, method = 'GET') => {
+        const response = await app.get(`/v/${CODE}.mp4`, { method, headers });
+        return {
+            status: response.status,
+            range: response.headers.get('content-range'),
+            length: response.headers.get('content-length'),
+            etag: response.headers.get('etag'),
+            body: await response.text()
+        };
+    };
+
+    const whole = await ask({});
+    assert.equal((await app.get(`/v/${CODE}.mp4`)).headers.get('accept-ranges'), 'bytes');
+    assert.deepEqual([whole.status, whole.range, whole.length, whole.body], [200, null, '10', '0123456789']);
+
+    // Safari 는 먼저 두 바이트만 물어보고, 그다음 나머지를 받는다.
+    for (const [range, contentRange, body] of [
+        ['bytes=0-1', 'bytes 0-1/10', '01'],
+        ['bytes=2-', 'bytes 2-9/10', '23456789'],
+        ['bytes=0-99', 'bytes 0-9/10', '0123456789'],
+        ['bytes=-3', 'bytes 7-9/10', '789']
+    ]) {
+        const piece = await ask({ Range: range });
+        assert.deepEqual([piece.status, piece.range, piece.length, piece.body], [206, contentRange, String(body.length), body], range);
+        assert.equal(piece.etag, whole.etag, range);
+    }
+
+    for (const range of ['bytes=10-', 'bytes=a-b']) {
+        const past = await ask({ Range: range });
+        assert.deepEqual([past.status, past.range, past.body], [416, 'bytes */10', ''], range);
+    }
+
+    // 여러 조각, 모르는 단위, HEAD 에는 전체로 답한다.
+    for (const range of ['bytes=0-1,4-5', 'items=0-1', 'bytes']) {
+        assert.equal((await ask({ Range: range })).status, 200, range);
+    }
+    const head = await ask({ Range: 'bytes=0-1' }, 'HEAD');
+    assert.deepEqual([head.status, head.length], [200, '10']);
+
+    // 받는 사이에 영상을 새로 만들었으면 앞 조각에 이어 붙이지 않는다.
+    assert.equal((await ask({ Range: 'bytes=2-', 'If-Range': whole.etag })).status, 206);
+    video = Buffer.from('abcdefghij');
+    const changed = await ask({ Range: 'bytes=2-', 'If-Range': whole.etag });
+    assert.deepEqual([changed.status, changed.body], [200, 'abcdefghij']);
+    assert.notEqual(changed.etag, whole.etag);
+});
+
+test('watching a video in pieces does not use up the limit of the record pages', async (t) => {
+    const app = await serve({
+        limiters: undefined,
+        getHaebitVideoPayload: async () => ({}),
+        getServableHaebitVideo: async () => Buffer.from('0123456789'),
+        getHaebitSharePagePayload: async () => ({}),
+        renderHaebitSharePage: () => '<h1>기록</h1>'
+    });
+    t.after(app.close);
+    for (let i = 0; i < 61; i += 1) {
+        assert.equal((await app.get(`/v/${CODE}.mp4`, { headers: { Range: 'bytes=0-1' } })).status, 206);
+    }
+    assert.equal((await app.get(`/${CODE}`)).status, 200);
 });
 
 test('the start endpoint never starts a render from the web', async (t) => {
