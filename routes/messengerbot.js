@@ -243,8 +243,10 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
         console.log(`[MessengerBot] Sender: ${sender}, Message: ${describeMessageForLog(msg)}`);
 
         try {
-            const { command, args, trimmed } = normalizeCommand(msg);
-            countBotEvent(sender === OPEN_CHAT_BOT_NAME ? 'scheduled' : 'commands', resolveCommandName(command));
+            const scheduled = sender === OPEN_CHAT_BOT_NAME;
+            // 예약 알림은 3개까지라 안내 글 첫 줄에 명령을 얹어 쓴다(예: `!게임` 아래에 안내 글). 첫 줄만 명령으로 읽는다.
+            const { command, args, trimmed } = normalizeCommand(scheduled ? String(msg).trim().split(/\r?\n/)[0] : msg);
+            countBotEvent(scheduled ? 'scheduled' : 'commands', resolveCommandName(command));
 
             if (command === '오늘') {
                 return res.json({ reply: await handleToday(getDisplayName(user)) });

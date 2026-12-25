@@ -1496,5 +1496,8 @@ test('!게임 passes on the name after it, and the scheduled notice passes none'
     const router = createMessengerbotRouter({ getChatSession: () => { throw new Error('should not ask Gemini'); }, senderLimit: { max: 1000 } });
     const send = async (msg, sender) => (await postJsonToRouter(router, { room: 'r', msg, sender, isGroupChat: false })).json.reply;
     assert.equal(await send('!게임', '오픈채팅봇'), 'GAMES:');
+    // 예약 알림은 안내 글 첫 줄에 명령을 얹어 쓴다. 폰 스크립트는 `!` 를 뗀 본문 전체를 보낸다.
+    assert.equal(await send('게임\n\n점심 맛있게 드세요!\n식단 사진도 올려 주세요', '오픈채팅봇'), 'GAMES:');
+    assert.equal(await send('!게임 \r\n점심 맛있게 드세요!', '오픈채팅봇'), 'GAMES:');
     assert.equal(await send('!게임 해빛 식당', '회원'), 'GAMES:해빛 식당');
 });
