@@ -672,6 +672,7 @@ function loadToday(logs, getStreakTier = async () => null) {
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'today.js'), {
         '../modules/appFirebase': { getGalleryByDate: async () => logs, getStreakTier },
         './bestRecords': { handleBestRecords: async () => '' },
+        './games': { todaysGameLines: async () => 'GAME' },
         './youtubeRecommendation': { handleYoutubeRecommendation: async () => null }
     });
 }

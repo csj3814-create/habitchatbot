@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { handleGames, isGameCommand, GAMES } = require('../commands/games');
+const { handleGames, todaysGameLines, isGameCommand, GAMES } = require('../commands/games');
 
 const DAY_MS = 86400000;
 const LIVE = { games: GAMES.map(({ slug }) => ({ slug, id: `id-${slug}` })) };
@@ -31,6 +31,25 @@ test('every live game of ours takes its day, and the day turns at 9 in Korea', a
     for (let day = 0; day < GAMES.length; day += 1) week.push(await titleAt(start + day * DAY_MS));
     assert.deepEqual([...week].sort(), GAMES.map(({ title }) => title).sort());
     assert.equal(await titleAt(start + DAY_MS - 1), week[0]);
+});
+
+test('the short lines in !오늘 name the same game as !게임, every day', async () => {
+    const { fetchImpl } = site();
+    for (let day = 0; day < GAMES.length; day += 1) {
+        const now = new Date(day * DAY_MS);
+        const [title, record, url, ...rest] = (await todaysGameLines({ fetchImpl, now })).split('\n');
+        const reply = await handleGames('', { fetchImpl, now });
+        assert.ok(reply.startsWith(`🎮 오늘 같이 할 게임: ${title.replace('🎮 오늘의 게임: ', '')}\n`));
+        assert.equal(record, '👑 최고 기록 해빛이 12,431점');
+        assert.ok(reply.includes(`\n${url}\n`));
+        assert.deepEqual(rest, []);
+    }
+});
+
+test('the short lines keep the game and its link when the game site does not answer', async () => {
+    const down = () => { throw new Error('down'); };
+    const lines = await todaysGameLines({ fetchImpl: fakeFetch({ '/api/recommend': down }).fetchImpl, now: 0 });
+    assert.equal(lines, `🎮 오늘의 게임: ${GAMES[0].title}\nhttps://game.habitschool.kr/${GAMES[0].path}`);
 });
 
 test('every reply fits before the KakaoTalk fold, has one link and speaks of no prizes', async () => {

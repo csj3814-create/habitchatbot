@@ -15,6 +15,7 @@ const {
 } = require('../modules/statsHelpers');
 const { handleBestRecords } = require('./bestRecords');
 const { handleYoutubeRecommendation } = require('./youtubeRecommendation');
+const { todaysGameLines } = require('./games');
 // 밤 !오늘 을 본 사람이 바로 누를 수 있게 앱 주소를 한 줄로 붙인다(!안내 와 같은 짧은 주소).
 const { SHORT_APP_URL } = require('./guide');
 
@@ -69,7 +70,9 @@ async function appendAutoYoutubeRecommendation(message, options = {}) {
 }
 
 async function appendAutoSections(message, dateStr, options = {}) {
-    const withBestRecords = await appendAutoBestRecords(message, dateStr, options);
+    // 게임은 베스트 기록과 영상보다 먼저 온다. 카톡이 긴 글을 접어도 보이고, 앱 주소가 첫 링크로 남아 미리보기도 그대로다.
+    const withGame = `${message}\n\n${await todaysGameLines({ now: options.now })}`;
+    const withBestRecords = await appendAutoBestRecords(withGame, dateStr, options);
     return appendAutoYoutubeRecommendation(withBestRecords, options);
 }
 

@@ -170,11 +170,19 @@ function isGameCommand(command) {
     return GAMES.some(({ title, names }) => [title, ...names].some((name) => squash(wanted).startsWith(squash(name))));
 }
 
+/** 게임 사이트의 하루와 같이 UTC 0시(한국 아침 9시)에 바뀐다. */
+const gameOfTheDay = (games, now) => games[Math.floor(now / DAY_MS) % games.length];
+
+/** 날마다 나가는 !오늘 답에 싣는 짧은 줄. !게임 과 같은 게임이고, 게임 사이트가 답하지 않아도 이름과 주소는 나온다. */
+async function todaysGameLines({ fetchImpl = fetch, now = Date.now() } = {}) {
+    const game = gameOfTheDay(await loadLiveGames(fetchImpl), now);
+    return [`🎮 오늘의 게임: ${game.title}`, await leaderLine(fetchImpl, game), gameUrl(game)].filter(Boolean).join('\n');
+}
+
 async function handleGames(wanted = '', { fetchImpl = fetch, now = Date.now() } = {}) {
     const games = await loadLiveGames(fetchImpl);
     const asked = findGame(games, wanted);
-    // 게임 사이트의 하루와 같이 UTC 0시(한국 아침 9시)에 바뀐다.
-    const game = asked || games[Math.floor(now / DAY_MS) % games.length];
+    const game = asked || gameOfTheDay(games, now);
 
     const others = games.filter((other) => other !== game).map(({ title }) => title);
 
@@ -190,4 +198,4 @@ async function handleGames(wanted = '', { fetchImpl = fetch, now = Date.now() } 
     ].filter(Boolean).join('\n');
 }
 
-module.exports = { handleGames, isGameCommand, GAMES };
+module.exports = { handleGames, todaysGameLines, isGameCommand, GAMES };
