@@ -1498,7 +1498,7 @@ test('handleToday appends a YouTube recommendation on ordinary KST dates', async
     assert.doesNotMatch(result, /BEST_/);
 });
 
-test('handleToday gives a tappable app address on empty and ordinary days and keeps the YouTube block last', async () => {
+test('handleToday puts the game before the app address on empty and ordinary days and keeps the YouTube block last', async () => {
     const { SHORT_APP_URL } = require('../commands/guide');
     const loadToday = (logs) => loadWithMocks(
         path.join(__dirname, '..', 'commands', 'today.js'),
@@ -1532,16 +1532,16 @@ test('handleToday gives a tappable app address on empty and ordinary days and ke
     const empty = await loadToday([]).handleToday('테스트 사용자', { now });
     assert.equal(
         empty,
-        '📋 해빛스쿨 오늘의 기록 (6/9)\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!\n\n' +
+        '📋 해빛스쿨 오늘의 기록 (6/9)\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!\n\nGAME\n\n' +
             '🌟 첫 번째로 앱에 기록해보세요!\n오늘의 식단, 운동, 감사일기를 남겨보세요 💪\n' +
-            `${SHORT_APP_URL}\n\nGAME\n\nYOUTUBE_REC`
+            `${SHORT_APP_URL}\n\nYOUTUBE_REC`
     );
 
     const ordinary = await loadToday([{ userId: 'a' }, { userId: 'b' }]).handleToday('테스트 사용자', { now });
     assert.match(ordinary, /👥 참여자: 2명/);
     // 유튜브 블록은 예전처럼 빈 줄 하나 뒤 맨 끝에 붙는다.
     assert.ok(
-        ordinary.endsWith(`💪 총 2건의 습관 기록! 대단해요!\n\n📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}\n\nGAME\n\nYOUTUBE_REC`),
+        ordinary.endsWith(`💪 총 2건의 습관 기록! 대단해요!\n\nGAME\n\n📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}\n\nYOUTUBE_REC`),
         `unexpected ending: ${JSON.stringify(ordinary.slice(-120))}`
     );
 });
@@ -1573,7 +1573,9 @@ test('an ordinary !오늘 with its game and its video fits before the KakaoTalk 
         const now = new Date(Date.parse('2026-12-15T22:30:00+09:00') + day * 86400000);
         if (now.getUTCDay() === 1) continue;
         const reply = await handleToday('해빛이', { now });
-        assert.match(reply, /🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n/);
+        assert.match(reply, /🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n📱/);
+        // 카톡 미리보기는 글의 첫 링크로 만든다.
+        assert.match(reply.match(/https?:\/\/\S+/)[0], /^https:\/\/game\.habitschool\.kr\/\w+$/);
         assert.ok(reply.length <= 480, `${reply.length}: ${reply}`);
     }
 });
@@ -1698,5 +1700,5 @@ test('handleToday appends both weekly and monthly best records when KST date is 
     });
 
     assert.deepEqual(bestCalls, ['week', 'month']);
-    assert.match(result, /GAME\n\nBEST_week\n\nBEST_month\n\nYOUTUBE_REC/);
+    assert.match(result, /GAME\n\n[^]+\n\nBEST_week\n\nBEST_month\n\nYOUTUBE_REC/);
 });

@@ -69,10 +69,10 @@ async function appendAutoYoutubeRecommendation(message, options = {}) {
     return `${message}\n\n${recommendation}`;
 }
 
-async function appendAutoSections(message, dateStr, options = {}) {
-    // 게임은 베스트 기록과 영상보다 먼저 온다. 카톡이 긴 글을 접어도 보이고, 앱 주소가 첫 링크로 남아 미리보기도 그대로다.
-    const withGame = `${message}\n\n${await todaysGameLines({ now: options.now })}`;
-    const withBestRecords = await appendAutoBestRecords(withGame, dateStr, options);
+async function withAutoSections(records, invitation, dateStr, options = {}) {
+    // 카톡은 글의 첫 링크로 미리보기를 만든다. 오늘의 게임이 보이도록 게임 링크를 앱 주소보다 앞에 둔다.
+    const message = `${records}\n\n${await todaysGameLines({ now: options.now })}\n\n${invitation}`;
+    const withBestRecords = await appendAutoBestRecords(message, dateStr, options);
     return appendAutoYoutubeRecommendation(withBestRecords, options);
 }
 
@@ -92,8 +92,9 @@ async function handleToday(sender, options = {}) {
     }
 
     if (logs.length === 0) {
-        const emptyMessage = `📋 해빛스쿨 오늘의 기록 (${month}/${day})\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!\n\n🌟 첫 번째로 앱에 기록해보세요!\n오늘의 식단, 운동, 감사일기를 남겨보세요 💪\n${SHORT_APP_URL}`;
-        return appendAutoSections(emptyMessage, dateStr, options);
+        const records = `📋 해빛스쿨 오늘의 기록 (${month}/${day})\n━━━━━━━━━━━━━━━\n아직 오늘 기록이 없어요!`;
+        const invitation = `🌟 첫 번째로 앱에 기록해보세요!\n오늘의 식단, 운동, 감사일기를 남겨보세요 💪\n${SHORT_APP_URL}`;
+        return withAutoSections(records, invitation, dateStr, options);
     }
 
     // 통계 계산
@@ -113,14 +114,12 @@ async function handleToday(sender, options = {}) {
     msg += `📝 감사일기: ${gratitudeCount}건\n`;
     if (meditationCount > 0) msg += `🧘 마음챙김: ${meditationCount}건\n`;
     msg += `━━━━━━━━━━━━━━━\n`;
-    msg += `💪 총 ${totalActivities}건의 습관 기록! 대단해요!\n`;
+    msg += `💪 총 ${totalActivities}건의 습관 기록! 대단해요!`;
     // 앱 첫 화면 「커뮤니티 현황」과 같은 문구다.
     const tier = await getStreakTier(dateStr);
-    if (tier) msg += `🔥 연속 기록 ${tier.label} ${tier.count}명\n`;
-    msg += '\n';
-    msg += `📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}`;
+    if (tier) msg += `\n🔥 연속 기록 ${tier.label} ${tier.count}명`;
 
-    return appendAutoSections(msg, dateStr, options);
+    return withAutoSections(msg, `📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}`, dateStr, options);
 }
 
 module.exports = {

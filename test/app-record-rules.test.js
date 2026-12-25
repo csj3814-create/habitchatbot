@@ -868,10 +868,10 @@ test('!오늘 shows the streak headcount under the total and simply leaves it ou
         return { label: '100일 이상', count: 4 };
     }).handleToday('김해빛', { now: THURSDAY });
     assert.deepEqual(asked, ['2026-12-03']);
-    assert.match(shown, /건의 습관 기록! 대단해요!\n🔥 연속 기록 100일 이상 4명\n\n📱/);
+    assert.match(shown, /건의 습관 기록! 대단해요!\n🔥 연속 기록 100일 이상 4명\n\nGAME\n\n📱/);
 
     const unknown = await loadToday(logs).handleToday('김해빛', { now: THURSDAY });
-    assert.match(unknown, /건의 습관 기록! 대단해요!\n\n📱/);
+    assert.match(unknown, /건의 습관 기록! 대단해요!\n\nGAME\n\n📱/);
     assert.doesNotMatch(unknown, /연속 기록/);
 });
 
