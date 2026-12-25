@@ -1275,6 +1275,22 @@ test('handleBestRecords summarizes the previous Monday-Sunday top 3', async () =
     assert.match(result, /만점 24\.5점/);
 });
 
+test('the brief best records, for the nightly !오늘, name the top 3 in one line each and the command for the rest', async () => {
+    let leaderboard = ['a', 'b', 'c', 'd'].map((uid, i) => ({ uid, displayName: `앱이름${uid}`, diet: 1, activeDays: 1, totalActivities: 1, score: 20.5 - i }));
+    const { handleBestRecords } = loadWithMocks(path.join(__dirname, '..', 'commands', 'bestRecords.js'), {
+        '../modules/appFirebase': { getLeaderboardByDateRange: async () => leaderboard },
+        '../modules/leaderboardLabels': { loadLeaderboardLabels: async () => ({ a: '김해빛', b: '이루틴', c: '박기록' }) }
+    });
+    const now = new Date('2026-06-01T22:30:00+09:00');
+    assert.equal(
+        await handleBestRecords('week', { now, brief: true }),
+        '🏆 지난 한 주 베스트 3 (5/25~5/31)\n🥇 김해빛 20.5점\n🥈 이루틴 19.5점\n🥉 박기록 18.5점\n총 4명 참여 · 자세히 !지난주베스트'
+    );
+    assert.match(await handleBestRecords('month', { now, brief: true }), /^🏆 지난 한 달 베스트 3 \(2026년 5월\)\n[^]+ · 자세히 !지난달베스트$/);
+    leaderboard = [];
+    assert.match(await handleBestRecords('week', { now, brief: true }), /아직 집계할 기록이 없어요/);
+});
+
 test('handleBestRecords summarizes the previous calendar month', async () => {
     const queriedRanges = [];
     const { handleBestRecords } = loadWithMocks(
@@ -1643,7 +1659,8 @@ test('handleToday appends monthly best records on KST first day of month', async
                 getKstDateStr: () => '2026-07-01'
             },
             './bestRecords': {
-                handleBestRecords: async (period) => {
+                handleBestRecords: async (period, options) => {
+                    assert.equal(options.brief, true);
                     bestCalls.push(period);
                     return `BEST_${period}`;
                 }

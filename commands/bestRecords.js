@@ -49,6 +49,7 @@ function getPreviousWeekRange(now = new Date()) {
         startDate,
         endDate,
         days: 7,
+        command: '!지난주베스트',
         title: '지난 한 주 베스트 3',
         label: `${formatMD(startDate)}~${formatMD(endDate)}`,
         emptyLabel: '지난 한 주'
@@ -71,6 +72,7 @@ function getPreviousMonthRange(now = new Date()) {
         startDate,
         endDate,
         days: lastDay,
+        command: '!지난달베스트',
         title: '지난 한 달 베스트 3',
         label: `${previousYear}년 ${previousMonth}월`,
         emptyLabel: '지난 한 달'
@@ -139,6 +141,13 @@ function buildBestRecordsMessage(range, leaderboard, uidToName = {}, options = {
     return message;
 }
 
+/** 밤 !오늘 에 붙는 짧은 글. 자세한 표까지 붙이면 카톡이 글을 접는다. */
+function buildBriefBestRecords(range, ranked, uidToName) {
+    const winners = ranked.slice(0, 3).map((entry, index) =>
+        `${MEDALS[index]} ${uidToName[entry.uid] || entry.displayName || entry.uid} ${formatScore(entry.score)}점`);
+    return [`🏆 ${range.title} (${range.label})`, ...winners, `총 ${ranked.length}명 참여 · 자세히 ${range.command}`].join('\n');
+}
+
 async function handleBestRecords(period, options = {}) {
     const range = period === 'month'
         ? getPreviousMonthRange(options.now)
@@ -153,6 +162,7 @@ async function handleBestRecords(period, options = {}) {
 
     const ranked = sortLeaderboard(leaderboard);
     const uidToName = await loadLeaderboardLabels(ranked.slice(0, 3));
+    if (options.brief && ranked.length > 0) return buildBriefBestRecords(range, ranked, uidToName);
     return buildBestRecordsMessage(range, ranked, uidToName, { sorted: true });
 }
 

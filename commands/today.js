@@ -50,7 +50,7 @@ async function appendAutoBestRecords(message, dateStr, options = {}) {
 
     const sections = [];
     for (const period of periods) {
-        sections.push(await handleBestRecords(period, { now: options.now }));
+        sections.push(await handleBestRecords(period, { now: options.now, brief: true }));
     }
 
     return `${message}\n\n${sections.join('\n\n')}`;
