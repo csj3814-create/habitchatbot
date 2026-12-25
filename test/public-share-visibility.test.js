@@ -262,6 +262,15 @@ test('nothing opens while the member is in the 30-day hold', async (t) => {
     assert.equal(await appFirebase.getHaebitSharePagePayload('tok12345'), null);
     assert.equal(await appFirebase.getHaebitVideoPayload('tok12345'), null);
     assert.equal(await appFirebase.getLatestShareableRecord(UID), null);
+    // 본인 명령(!내습관 등)과 AI 답도 방에 올라간다. 읽을 기록이 없는 회원과 같다.
+    assert.deepEqual(await appFirebase.getUserRecords(UID), []);
+});
+
+test('a member who is not in the hold reads their own records', async (t) => {
+    const { appFirebase, restore } = loadAppFirebaseWithFakes({ records: RECORDS, profile: { displayName: '김해빛' } });
+    t.after(restore);
+
+    assert.deepEqual((await appFirebase.getUserRecords(UID)).map(({ date }) => date), ['2026-12-01', '2026-12-02']);
 });
 
 test('nothing opens when the member document is gone, because what it hid is unknown', async (t) => {
@@ -287,6 +296,7 @@ test('if the hold cannot be read the public links fail instead of opening', asyn
     await assert.rejects(appFirebase.getHaebitSharePagePayload('tok12345'));
     await assert.rejects(appFirebase.getHaebitVideoPayload('tok12345'));
     await assert.rejects(appFirebase.getLatestShareableRecord(UID));
+    await assert.rejects(appFirebase.getUserRecords(UID), /잠시 후 다시 시도해 주세요/);
 });
 
 async function readyVideoJob(shareCode, payload) {

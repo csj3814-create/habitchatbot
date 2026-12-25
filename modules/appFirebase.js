@@ -877,16 +877,24 @@ async function getGalleryByDate(dateStr) {
     }
 }
 
+/**
+ * 회원 본인의 명령과 AI 답이 쓰는 최근 기록. 답은 단톡방에 올라간다.
+ * 보관(탈퇴 유예) 중이면 앱이 처리를 멈추기로 했으므로 기록이 없는 것과 같다. 탈퇴 신청을 방에 알리지 않게 까닭은 말하지 않는다.
+ */
 async function getUserRecords(googleUid, days = 7) {
     const db = initAppFirebase();
     if (!db) return [];
 
     try {
-        const snapshot = await db.collection('daily_logs')
-            .where('userId', '==', googleUid)
-            .orderBy('date', 'desc')
-            .limit(days)
-            .get();
+        const [snapshot, held] = await Promise.all([
+            db.collection('daily_logs')
+                .where('userId', '==', googleUid)
+                .orderBy('date', 'desc')
+                .limit(days)
+                .get(),
+            isAccountHeld(googleUid)
+        ]);
+        if (held) return [];
 
         const records = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
         records.reverse();
