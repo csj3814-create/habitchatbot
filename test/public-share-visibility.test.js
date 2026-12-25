@@ -216,6 +216,17 @@ test('without member settings the share page shows what the record allowed', asy
     assert.ok(video.gratitudeEntries.length > 0);
 });
 
+test('an e-mail address in the name field never reaches the share page or the video', () => {
+    const profile = { displayName: 'someone@example.com' };
+    const record = sharedRecord('2026-12-02', { userName: 'someone@example.com' });
+    const page = buildHaebitSharePayloadFromRecord(UID, record, profile);
+    assert.equal(page.userName, '해빛 학생');
+    assert.doesNotMatch(JSON.stringify(page), /someone/);
+    assert.doesNotMatch(JSON.stringify(buildHaebitVideoPayloadFromRecords(UID, [record], profile)), /someone/);
+    // 따로 정한 이름이 있으면 그 이름을 쓴다.
+    assert.equal(buildHaebitSharePayloadFromRecord(UID, record, { ...profile, customDisplayName: '김해빛' }).userName, '김해빛');
+});
+
 test('the share page follows the member settings, not the settings saved on that day', async (t) => {
     const { appFirebase, restore } = loadAppFirebaseWithFakes({
         records: RECORDS,

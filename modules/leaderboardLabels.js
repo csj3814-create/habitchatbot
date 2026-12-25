@@ -1,10 +1,11 @@
 /**
  * Resolve public labels for leaderboard entries.
- * Avoid generic placeholders when an app account id is available.
+ * A member without a usable name is shown like one who hides it, never by an e-mail or account id.
  */
 
 const { getUserProfilesByIds } = require('./appFirebase');
 const { getAllMappings } = require('./userMapping');
+const { hasEmailAddress } = require('../utils/emailAddress');
 
 function cleanText(value) {
     return String(value || '').trim();
@@ -29,7 +30,7 @@ function isGenericLabel(value) {
 function firstUsefulLabel(...values) {
     for (const value of values) {
         const text = cleanText(value);
-        if (!isGenericLabel(text)) {
+        if (!isGenericLabel(text) && !hasEmailAddress(text)) {
             return text;
         }
     }
@@ -37,27 +38,8 @@ function firstUsefulLabel(...values) {
     return '';
 }
 
-function accountLabelFromEmail(email) {
-    const text = cleanText(email);
-    if (!text || !text.includes('@')) {
-        return '';
-    }
-
-    const localPart = text.split('@')[0].trim();
-    return localPart ? `계정 ${localPart}` : '';
-}
-
-function shortUidLabel(uid) {
-    const text = cleanText(uid);
-    if (!text) {
-        return 'ID 미확인';
-    }
-
-    return `ID ${text.slice(0, 8)}`;
-}
-
-function resolveLeaderboardLabel({ uid, entry = {}, mapping = {}, profile = {} }) {
-    const name = firstUsefulLabel(
+function resolveLeaderboardLabel({ entry = {}, mapping = {}, profile = {} }) {
+    return firstUsefulLabel(
         profile.customDisplayName,
         profile.displayName,
         profile.name,
@@ -69,24 +51,7 @@ function resolveLeaderboardLabel({ uid, entry = {}, mapping = {}, profile = {} }
         entry.userName,
         entry.userDisplayName,
         entry.nickname
-    );
-
-    if (name) {
-        return name;
-    }
-
-    const accountLabel = accountLabelFromEmail(
-        profile.email
-        || profile.googleEmail
-        || profile.accountEmail
-        || mapping.googleEmail
-        || mapping.email
-        || entry.email
-        || entry.googleEmail
-        || entry.userEmail
-    );
-
-    return accountLabel || shortUidLabel(uid || entry.uid);
+    ) || ANONYMOUS_LABEL;
 }
 
 // 해빛 배지: 앱에서 대표로 단 배지를 이름 앞에 붙인다.
@@ -188,7 +153,6 @@ async function loadLeaderboardLabels(entries = [], { keepNameOnReadFailure = fal
             return labels;
         }
         labels[uid] = withDisplayBadge(resolveLeaderboardLabel({
-            uid,
             entry: entryByUid[uid],
             mapping: mappingByUid[uid],
             profile: profiles[uid]
@@ -198,10 +162,9 @@ async function loadLeaderboardLabels(entries = [], { keepNameOnReadFailure = fal
 }
 
 module.exports = {
+    ANONYMOUS_LABEL,
     loadLeaderboardLabels,
     withDisplayBadge,
     hidesIdentity,
-    resolveLeaderboardLabel,
-    accountLabelFromEmail,
-    shortUidLabel
+    resolveLeaderboardLabel
 };

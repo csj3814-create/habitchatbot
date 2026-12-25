@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { hasDiet, hasExercise, hasMind, isActiveLog, isGratitudeQuotableOn } = require('./statsHelpers');
 const { DIET_SLOTS, DIET_SLOT_LABELS } = require('./dietGrades');
 const { buildHabitsSchoolInviteUrl, getHabitsSchoolGalleryUrl } = require('../utils/appLinks');
+const { hasEmailAddress } = require('../utils/emailAddress');
 
 const DEFAULT_SHARE_SETTINGS = {
     hideIdentity: false,
@@ -192,9 +193,8 @@ function getAppGalleryUrl() {
 }
 
 function getShareDisplayName(userProfile, fallback = '해빛 학생') {
-    return userProfile?.customDisplayName
-        || userProfile?.displayName
-        || fallback;
+    return [userProfile?.customDisplayName, userProfile?.displayName, fallback]
+        .find((name) => name && !hasEmailAddress(name)) || '해빛 학생';
 }
 
 function trimText(value) {
@@ -1022,10 +1022,6 @@ function buildLeaderboardFromRecords(records) {
                 || record.nickname
             );
         }
-
-        if (!entry.email) {
-            entry.email = trimText(record.email || record.userEmail || record.googleEmail);
-        }
     });
 
     return Object.values(userScores).map((entry) => ({
@@ -1037,7 +1033,6 @@ function buildLeaderboardFromRecords(records) {
         activeDays: entry.activeDates.size,
         totalRecords: entry.totalRecords,
         totalActivities: entry.diet + entry.exercise + entry.mind,
-        email: entry.email || '',
         latestRecordHidesIdentity: entry.latestRecordHidesIdentity,
         score: Math.round((entry.diet * 1 + entry.exercise * 1.5 + entry.mind) * 10) / 10
     }));

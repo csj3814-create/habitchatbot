@@ -4,7 +4,7 @@
  */
 
 const { getWeeklyLeaderboard } = require('../modules/appFirebase');
-const { loadLeaderboardLabels } = require('../modules/leaderboardLabels');
+const { ANONYMOUS_LABEL, loadLeaderboardLabels } = require('../modules/leaderboardLabels');
 const { getKstDateStr } = require('../modules/statsHelpers');
 const { sortLeaderboard } = require('./bestRecords');
 
@@ -53,7 +53,7 @@ async function handleRanking() {
     msg += `──────────\n`;
 
     visibleEntries.forEach((entry, index) => {
-        const name = uidToName[entry.uid] || entry.uid;
+        const name = uidToName[entry.uid] || ANONYMOUS_LABEL;
         const prefix = medals[index] || `${index + 1}위`;
         const filled = Math.min(Math.round((entry.score / WEEK_MAX_SCORE) * 8), 8);
         const bar = '■'.repeat(filled) + '□'.repeat(8 - filled);

@@ -116,7 +116,6 @@ async function handleMyHabits(user, { sharedRoom = false, todayStr = getKstDateS
     const labels = await loadLeaderboardLabels([{
         uid: mapping.googleUid,
         displayName,
-        email: mapping.googleEmail,
         latestRecordHidesIdentity: latestWithSettings?.shareSettings?.hideIdentity === true
     }], { keepNameOnReadFailure: true });
     displayName = labels[mapping.googleUid] || displayName;

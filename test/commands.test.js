@@ -485,6 +485,10 @@ test('!친구 does not name a member who hides their name, but the app still get
     assert.match((await ask({}, records(false))).reply, /^홍길동님에게/);
     assert.match((await ask({}, records(true))).reply, /^그 회원에게/);
     assert.match((await ask({}, async () => { throw new Error('unavailable'); })).reply, /^그 회원에게/);
+    // 이름 칸이 메일 주소인 회원도 방에서는 부르지 않는다.
+    const address = (await ask({ ...setting(false), displayName: 'someone@example.com' }, notRead)).reply;
+    assert.match(address, /^그 회원에게/);
+    assert.doesNotMatch(address, /@/);
 });
 
 test('handleAddFriend completes the friendship when both sides requested it', async () => {
@@ -964,13 +968,13 @@ test('handleApp keeps the app-start copy short and points to the web app', async
     assert.doesNotMatch(result, /!연결/);
 });
 
-test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labels', async () => {
+test('loadLeaderboardLabels uses the app name or the linked nickname, and never an e-mail or account id', async () => {
     const { loadLeaderboardLabels } = loadWithMocks(
         path.join(__dirname, '..', 'modules', 'leaderboardLabels.js'),
         {
             './appFirebase': {
                 getUserProfilesByIds: async (uids) => {
-                    assert.deepEqual(uids, ['profile-uid', 'mapping-uid', 'email-uid', 'fallback-uid', 'no-doc-uid']);
+                    assert.deepEqual(uids, ['profile-uid', 'mapping-uid', 'email-uid', 'address-uid', 'linked-address-uid', 'fallback-uid', 'no-doc-uid']);
                     return {
                         profiles: {
                             'profile-uid': {
@@ -983,6 +987,9 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
                                 displayName: '사용자',
                                 email: 'emailuser@example.com'
                             },
+                            // 이름 칸이 메일 주소인 회원
+                            'address-uid': { displayName: 'someone@example.com', email: 'someone@example.com' },
+                            'linked-address-uid': { displayName: 'other@example.com' },
                             'fallback-uid': {}
                         },
                         failedUids: new Set()
@@ -996,6 +1003,7 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
                         displayName: '매핑이름',
                         googleEmail: 'mapping@example.com'
                     },
+                    linked: { googleUid: 'linked-address-uid', displayName: '카톡이름' },
                     two: {
                         googleUid: 'no-doc-uid',
                         displayName: '카톡닉',
@@ -1009,7 +1017,9 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
     const labels = await loadLeaderboardLabels([
         { uid: 'profile-uid', displayName: '참여자 1' },
         { uid: 'mapping-uid' },
-        { uid: 'email-uid' },
+        { uid: 'email-uid', email: 'emailuser@example.com' },
+        { uid: 'address-uid', displayName: 'someone@example.com' },
+        { uid: 'linked-address-uid' },
         { uid: 'fallback-uid' },
         { uid: 'no-doc-uid', displayName: '옛실명' }
     ]);
@@ -1017,8 +1027,10 @@ test('loadLeaderboardLabels resolves app profile, mapping, account, and uid labe
     assert.deepEqual(labels, {
         'profile-uid': '프로필이름',
         'mapping-uid': '매핑이름',
-        'email-uid': '계정 emailuser',
-        'fallback-uid': 'ID fallback',
+        'email-uid': '익명 학생',
+        'address-uid': '익명 학생',
+        'linked-address-uid': '카톡이름',
+        'fallback-uid': '익명 학생',
         // 회원 문서가 없다(30일 보관 중이면 앱이 account_holds 로 옮긴다). 이름 숨김을 모르니 못 읽은 것과 같다.
         'no-doc-uid': '익명 학생'
     });
@@ -1062,7 +1074,7 @@ test('handleRanking uses resolved labels instead of participant placeholders', a
     assert.match(result, /열심 학생\(갤러리\)·MVP\(내 기록\)는 포인트와 댓글·반응으로 세서/);
 });
 
-test('handleMyHabits uses resolved account labels for linked users with generic chat names', async () => {
+test('handleMyHabits uses the resolved app name for linked users with generic chat names', async () => {
     const { handleMyHabits } = loadWithMocks(
         path.join(__dirname, '..', 'commands', 'myHabits.js'),
         {
@@ -1088,10 +1100,9 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
                     assert.deepEqual(entries, [{
                         uid: 'app-user-1',
                         displayName: '사용자',
-                        email: 'routine@example.com',
                         latestRecordHidesIdentity: false
                     }]);
-                    return { 'app-user-1': '계정 routine' };
+                    return { 'app-user-1': '앱이름' };
                 }
             },
             '../modules/statsHelpers': {
@@ -1116,7 +1127,7 @@ test('handleMyHabits uses resolved account labels for linked users with generic 
 
     const result = await handleMyHabits({ displayName: '사용자' });
 
-    assert.match(result, /계정 routine님의 습관 현황/);
+    assert.match(result, /앱이름님의 습관 현황/);
     assert.doesNotMatch(result, /사용자님의 습관 현황/);
 });
 
@@ -1251,6 +1262,7 @@ test('handleBestRecords summarizes the previous Monday-Sunday top 3', async () =
                 }
             },
             '../modules/leaderboardLabels': {
+                ANONYMOUS_LABEL: '익명 학생',
                 loadLeaderboardLabels: async (entries) => {
                     assert.deepEqual(entries.map((entry) => entry.uid), ['uid-a', 'uid-b', 'uid-c']);
                     return {
@@ -1270,7 +1282,8 @@ test('handleBestRecords summarizes the previous Monday-Sunday top 3', async () =
     assert.match(result, /지난 한 주 베스트 3 \(5\/18~5\/24\)/);
     assert.match(result, /🥇 김해빛 - 20\.5점/);
     assert.match(result, /🥈 이루틴 - 16점/);
-    assert.match(result, /🥉 앱사용자C - 12\.5점/);
+    // 이름표가 없으면 기록에 남은 이름으로 채우지 않는다.
+    assert.match(result, /🥉 익명 학생 - 12\.5점/);
     assert.match(result, /총 4명 참여 \| 평균 13\.1점/);
     assert.match(result, /만점 24\.5점/);
 });
@@ -1279,7 +1292,7 @@ test('the brief best records, for the nightly !오늘, name the top 3 in one lin
     let leaderboard = ['a', 'b', 'c', 'd'].map((uid, i) => ({ uid, displayName: `앱이름${uid}`, diet: 1, activeDays: 1, totalActivities: 1, score: 20.5 - i }));
     const { handleBestRecords } = loadWithMocks(path.join(__dirname, '..', 'commands', 'bestRecords.js'), {
         '../modules/appFirebase': { getLeaderboardByDateRange: async () => leaderboard },
-        '../modules/leaderboardLabels': { loadLeaderboardLabels: async () => ({ a: '김해빛', b: '이루틴', c: '박기록' }) }
+        '../modules/leaderboardLabels': { ANONYMOUS_LABEL: '익명 학생', loadLeaderboardLabels: async () => ({ a: '김해빛', b: '이루틴', c: '박기록' }) }
     });
     const now = new Date('2026-06-01T22:30:00+09:00');
     assert.equal(
@@ -1300,12 +1313,12 @@ test('handleBestRecords summarizes the previous calendar month', async () => {
                 getLeaderboardByDateRange: async (startDate, endDate) => {
                     queriedRanges.push({ startDate, endDate });
                     return [
-                        { uid: 'uid-a', displayName: '월간왕', diet: 30, exercise: 28, mind: 29, activeDays: 30, totalActivities: 87, score: 101 }
+                        { uid: 'uid-a', diet: 30, exercise: 28, mind: 29, activeDays: 30, totalActivities: 87, score: 101 }
                     ];
                 }
             },
             '../modules/leaderboardLabels': {
-                loadLeaderboardLabels: async () => ({})
+                loadLeaderboardLabels: async () => ({ 'uid-a': '월간왕' })
             }
         }
     );

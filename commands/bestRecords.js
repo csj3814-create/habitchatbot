@@ -4,7 +4,7 @@
  */
 
 const { getLeaderboardByDateRange } = require('../modules/appFirebase');
-const { loadLeaderboardLabels } = require('../modules/leaderboardLabels');
+const { ANONYMOUS_LABEL, loadLeaderboardLabels } = require('../modules/leaderboardLabels');
 
 const SCORE_PER_DAY = 3.5;
 const MEDALS = ['🥇', '🥈', '🥉'];
@@ -129,7 +129,7 @@ function buildBestRecordsMessage(range, leaderboard, uidToName = {}, options = {
     message += '━━━━━━━━━━━━━━━\n';
 
     ranked.slice(0, 3).forEach((entry, index) => {
-        const name = uidToName[entry.uid] || entry.displayName || entry.uid;
+        const name = uidToName[entry.uid] || ANONYMOUS_LABEL;
         message += `${MEDALS[index]} ${name} - ${formatScore(entry.score)}점\n`;
         message += `   기록일 ${entry.activeDays || 0}일 · 식단 ${entry.diet || 0} · 운동 ${entry.exercise || 0} · 마음 ${entry.mind || 0}\n`;
     });
@@ -144,7 +144,7 @@ function buildBestRecordsMessage(range, leaderboard, uidToName = {}, options = {
 /** 밤 !오늘 에 붙는 짧은 글. 자세한 표까지 붙이면 카톡이 글을 접는다. */
 function buildBriefBestRecords(range, ranked, uidToName) {
     const winners = ranked.slice(0, 3).map((entry, index) =>
-        `${MEDALS[index]} ${uidToName[entry.uid] || entry.displayName || entry.uid} ${formatScore(entry.score)}점`);
+        `${MEDALS[index]} ${uidToName[entry.uid] || ANONYMOUS_LABEL} ${formatScore(entry.score)}점`);
     return [`🏆 ${range.title} (${range.label})`, ...winners, `총 ${ranked.length}명 참여 · 자세히 ${range.command}`].join('\n');
 }
 

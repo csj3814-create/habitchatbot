@@ -10,6 +10,7 @@ const { findLatestRecordWithSettings } = require('../modules/statsHelpers');
 const { getMapping, getDisplayName } = require('../modules/userMapping');
 const { buildUnlinkedMessage } = require('../modules/chatLink');
 const { hidesIdentity } = require('../modules/leaderboardLabels');
+const { hasEmailAddress } = require('../utils/emailAddress');
 const { buildHabitsSchoolInviteUrl } = require('../utils/appLinks');
 
 const CODE_REGEX = /^[A-Z0-9]{6}$/i;
@@ -21,7 +22,7 @@ function getUserLabel(userData, fallback = '친구') {
 }
 
 /**
- * 방에 답할 때 상대를 부르는 말. 이름을 숨긴 회원은 순위와 같은 기준으로 이름을 쓰지 않는다.
+ * 방에 답할 때 상대를 부르는 말. 이름을 숨겼거나 이름 칸이 메일 주소인 회원은 순위와 같은 기준으로 이름을 쓰지 않는다.
  * 「○○님」과 「그 회원」은 뒤에 붙는 조사가 같다(과·에게·이·의).
  */
 async function describeTargetInRoom(uid, userData) {
@@ -31,7 +32,8 @@ async function describeTargetInRoom(uid, userData) {
             const latest = findLatestRecordWithSettings(await getUserRecords(uid, 30));
             entry.latestRecordHidesIdentity = latest?.shareSettings.hideIdentity === true;
         }
-        return hidesIdentity(userData, entry) ? '그 회원' : `${getUserLabel(userData)}님`;
+        const label = getUserLabel(userData);
+        return hidesIdentity(userData, entry) || hasEmailAddress(label) ? '그 회원' : `${label}님`;
     } catch (error) {
         console.warn('[addFriend] Could not check whether the name is hidden:', error.message);
         return '그 회원';
