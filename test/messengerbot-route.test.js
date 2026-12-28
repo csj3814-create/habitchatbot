@@ -78,6 +78,7 @@ function buildRouterMocks(overrides = {}) {
         },
         '../commands/games': { handleGames: async (wanted) => `GAMES:${wanted}`, isGameCommand: require('../commands/games').isGameCommand },
         '../commands/today': { handleToday: async () => 'TODAY' },
+        '../commands/morning': { handleMorning: async () => 'MORNING' },
         '../commands/myHabits': { handleMyHabits: async () => 'HABITS' },
         '../commands/weekly': { handleWeekly: async () => 'WEEKLY' },
         '../commands/classStatus': { handleClassStatus: async () => 'CLASS' },
@@ -1500,4 +1501,22 @@ test('!게임 passes on the name after it, and the scheduled notice passes none'
     assert.equal(await send('게임\n\n점심 맛있게 드세요!\n식단 사진도 올려 주세요', '오픈채팅봇'), 'GAMES:');
     assert.equal(await send('!게임 \r\n점심 맛있게 드세요!', '오픈채팅봇'), 'GAMES:');
     assert.equal(await send('!게임 해빛 식당', '회원'), 'GAMES:해빛 식당');
+});
+
+test('!아침 answers the notice whose first line it is, and leaves questions about breakfast to the coach', async () => {
+    const { createMessengerbotRouter } = loadWithMocks(path.join(__dirname, '..', 'routes', 'messengerbot.js'), buildRouterMocks());
+    const asked = [];
+    const router = createMessengerbotRouter({
+        getChatSession: () => {
+            asked.push('session');
+            return { sendMessage: async () => ({ response: { text: () => 'AI' } }) };
+        },
+        senderLimit: { max: 1000 }
+    });
+    const send = async (msg, sender) => (await postJsonToRouter(router, { room: 'r', msg, sender, isGroupChat: false })).json.reply;
+    assert.equal(await send('아침\n\n좋은 아침이에요!\n오늘도 힘내요', '오픈채팅봇'), 'MORNING');
+    assert.equal(await send('!아침', '회원'), 'MORNING');
+    assert.deepEqual(asked, []);
+    assert.notEqual(await send('!아침 뭐 먹을까요', '회원'), 'MORNING');
+    assert.deepEqual(asked, ['session']);
 });

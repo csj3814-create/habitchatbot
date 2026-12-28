@@ -12,6 +12,7 @@ const { describeMessageForLog } = require('../utils/logSafeMessage');
 const { sanitizeModelText, sendWithTimeout, isGeminiTimeout } = require('../utils/gemini');
 const { renderCoachReply } = require('../utils/videoCatalog');
 const { handleToday } = require('../commands/today');
+const { handleMorning } = require('../commands/morning');
 const { handleMyHabits } = require('../commands/myHabits');
 const { handleWeekly } = require('../commands/weekly');
 const { handleClassStatus } = require('../commands/classStatus');
@@ -150,6 +151,7 @@ function isLinkCommand(command) {
 // 사용 횟수에 적는 이름. 같은 일을 하는 다른 말은 !명령어 에 적힌 이름 하나로 모은다.
 const COMMAND_ALIASES = {
     오늘: ['오늘'],
+    아침: ['아침'],
     내습관: ['내습관', '기록', '내기록'],
     주간: ['주간', '주간리포트'],
     현황: ['현황', '클래스', '우리반'],
@@ -250,6 +252,10 @@ function createMessengerbotRouter({ getChatSession, videoMatcher, senderLimit })
 
             if (command === '오늘') {
                 return res.json({ reply: await handleToday(getDisplayName(user)) });
+            }
+
+            if (command === '아침') {
+                return res.json({ reply: await handleMorning() });
             }
 
             if (command === '내습관' || command === '기록' || command === '내기록') {
