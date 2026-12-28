@@ -877,6 +877,35 @@ async function getGalleryByDate(dateStr) {
     }
 }
 
+// 누가 언제 어느 분야로 포인트를 받았는지만 읽는다. 사진, 글, 수치는 가져오지 않는다.
+const ACTIVITY_FIELDS = ['userId', 'date', 'awardedPoints', 'awarded'];
+
+/** from~to(YYYY-MM-DD) 의 방 집계용 활동. 인원을 셀 때만 쓴다. 못 읽으면 던진다. */
+async function getActivityBetween(from, to) {
+    const db = initAppFirebase();
+    if (!db) throw new Error('App Firestore is not connected');
+    return loadRoomVisibleLogs(db, db.collection('daily_logs')
+        .where('date', '>=', from)
+        .where('date', '<=', to)
+        .select(...ACTIVITY_FIELDS));
+}
+
+/**
+ * 그 날짜보다 앞서 이 회원이 기록한 날이 있는지. 못 읽으면 던진다.
+ * 보관(탈퇴 유예) 회원은 거르지 않는다. 방 집계용 목록(loadRoomVisibleLogs)에 든 회원만 넘긴다.
+ * 최근 몇 건으로 자르지 않는다. 앱을 열기만 한 날의 문서가 이어지면 오래된 회원이 처음인 사람이 된다.
+ */
+async function hasActivityBefore(googleUid, dateStr) {
+    const db = initAppFirebase();
+    if (!db) throw new Error('App Firestore is not connected');
+    const snapshot = await db.collection('daily_logs')
+        .where('userId', '==', googleUid)
+        .where('date', '<', dateStr)
+        .select(...ACTIVITY_FIELDS)
+        .get();
+    return snapshot.docs.some((doc) => isActiveLog(doc.data()));
+}
+
 /**
  * 회원 본인의 명령과 AI 답이 쓰는 최근 기록. 답은 단톡방에 올라간다.
  * 보관(탈퇴 유예) 중이면 앱이 처리를 멈추기로 했으므로 기록이 없는 것과 같다. 탈퇴 신청을 방에 알리지 않게 까닭은 말하지 않는다.
@@ -1515,6 +1544,8 @@ module.exports = {
     initAppFirebase,
     getAppAuth,
     getGalleryByDate,
+    getActivityBetween,
+    hasActivityBefore,
     getStreakTier,
     getUserRecords,
     getUserRecordByDate,

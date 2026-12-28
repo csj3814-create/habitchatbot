@@ -652,6 +652,9 @@ test('a member in the 30-day hold is left out of everything the room sees', asyn
     const today = await appFirebase.getGalleryByDate('2026-11-10');
     assert.deepEqual(today.map((log) => log.userId), ['active-1', 'active-2']);
 
+    const earlier = await appFirebase.getActivityBetween('2026-11-04', '2026-11-10');
+    assert.deepEqual(earlier.map((log) => log.userId), ['active-1', 'active-2']);
+
     const stats = await appFirebase.getWeeklyStats();
     assert.equal(stats.uniqueUsers, 2);
     assert.equal(stats.totalRecords, 2);
@@ -670,12 +673,32 @@ const THURSDAY = new Date('2026-12-03T12:00:00+09:00');
 
 function loadToday(logs, getStreakTier = async () => null) {
     return loadWithMocks(path.join(__dirname, '..', 'commands', 'today.js'), {
-        '../modules/appFirebase': { getGalleryByDate: async () => logs, getStreakTier },
+        '../modules/appFirebase': {
+            getGalleryByDate: async () => logs,
+            getActivityBetween: async () => [],
+            hasActivityBefore: async () => true,
+            getStreakTier
+        },
         './bestRecords': { handleBestRecords: async () => '' },
         './games': { todaysGameLines: async () => 'GAME' },
         './youtubeRecommendation': { handleYoutubeRecommendation: async () => null }
     });
 }
+
+test('a member has recorded before only if an earlier day earned points', async () => {
+    process.env.APP_FIREBASE_KEY = '{}';
+    const before = async (logs) => {
+        const { appFirebase, restore } = loadAppFirebaseWithDb(createDb({ logs, heldUids: [] }));
+        try {
+            return await appFirebase.hasActivityBefore('member', '2026-12-03');
+        } finally {
+            restore();
+        }
+    };
+    assert.equal(await before([]), false);
+    assert.equal(await before([{ userId: 'member', date: '2026-11-01', ...STEPS_ONLY_LOG }]), false);
+    assert.equal(await before([{ userId: 'member', date: '2026-11-01', awardedPoints: { dietPoints: 10 } }]), true);
+});
 
 function autoSavedRoomLogs(date) {
     return [
@@ -712,7 +735,7 @@ test('documents saved without points do not count as taking part in the room num
 
     // !오늘
     const today = await loadToday(logs).handleToday('김해빛', { now: THURSDAY });
-    assert.match(today, /참여자: 2명/);
+    assert.match(today, /👥 2명이 기록했어요\n/);
 });
 
 test('!오늘 says nobody has recorded yet when every document earned 0 points', async () => {
@@ -721,7 +744,7 @@ test('!오늘 says nobody has recorded yet when every document earned 0 points',
         { userId: 'weight-only', date: '2026-12-03', ...WEIGHT_ONLY_LOG }
     ]).handleToday('김해빛', { now: THURSDAY });
     assert.match(message, /아직 오늘 기록이 없어요/);
-    assert.doesNotMatch(message, /참여자/);
+    assert.doesNotMatch(message, /기록했어요/);
 });
 
 test('a member who back-fills past days with photos does not outrank a member who earned points', async (t) => {
@@ -860,7 +883,7 @@ test('the streak headcount is read without names and only when it was counted to
     }
 });
 
-test('!오늘 shows the streak headcount under the total and simply leaves it out when unknown', async () => {
+test('!오늘 shows the streak headcount before the closing line and simply leaves it out when unknown', async () => {
     const logs = autoSavedRoomLogs('2026-12-03');
     const asked = [];
     const shown = await loadToday(logs, async (dateStr) => {
@@ -868,10 +891,10 @@ test('!오늘 shows the streak headcount under the total and simply leaves it ou
         return { label: '100일 이상', count: 4 };
     }).handleToday('김해빛', { now: THURSDAY });
     assert.deepEqual(asked, ['2026-12-03']);
-    assert.match(shown, /건의 습관 기록! 대단해요!\n🔥 연속 기록 100일 이상 4명\n\nGAME\n\n📱/);
+    assert.match(shown, /\n🔥 연속 기록 100일 이상 4명\n\nGAME\n\n📱 .+\nhttps:/);
 
     const unknown = await loadToday(logs).handleToday('김해빛', { now: THURSDAY });
-    assert.match(unknown, /건의 습관 기록! 대단해요!\n\nGAME\n\n📱/);
+    assert.match(unknown, /👋 돌아온 분 2명\n\nGAME\n\n📱 .+\nhttps:/);
     assert.doesNotMatch(unknown, /연속 기록/);
 });
 

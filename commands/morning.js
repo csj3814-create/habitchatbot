@@ -68,4 +68,4 @@ async function handleMorning({ dateStr = getKstDateStr() } = {}) {
     ].filter(Boolean).join('\n');
 }
 
-module.exports = { handleMorning, MISSIONS, AREAS };
+module.exports = { handleMorning, missionOf, MISSIONS, AREAS };

@@ -3,7 +3,7 @@
  * 등록 불필요, 누구나 사용 가능
  */
 
-const { getGalleryByDate, getStreakTier } = require('../modules/appFirebase');
+const { getGalleryByDate, getActivityBetween, hasActivityBefore, getStreakTier } = require('../modules/appFirebase');
 const {
     hasDiet,
     hasExercise,
@@ -11,11 +11,13 @@ const {
     hasGratitude,
     hasMeditation,
     isActiveLog,
-    getKstDateStr
+    getKstDateStr,
+    shiftDateStr
 } = require('../modules/statsHelpers');
 const { handleBestRecords } = require('./bestRecords');
 const { handleYoutubeRecommendation } = require('./youtubeRecommendation');
 const { todaysGameLines } = require('./games');
+const { missionOf, AREAS } = require('./morning');
 // 밤 !오늘 을 본 사람이 바로 누를 수 있게 앱 주소를 한 줄로 붙인다(!안내 와 같은 짧은 주소).
 const { SHORT_APP_URL } = require('./guide');
 
@@ -76,6 +78,45 @@ async function withAutoSections(records, invitation, dateStr, options = {}) {
     return appendAutoYoutubeRecommendation(withBestRecords, options);
 }
 
+const countPeople = (logs) => new Set(logs.map(({ userId }) => userId)).size;
+
+// 앱의 복귀 보너스와 같은 기준: 앞 기록에서 7일 이상 지나 다시 기록하면 돌아온 것이다
+// (habitschool functions/comeback-bonus.js COMEBACK_MIN_GAP_DAYS).
+const RETURN_GAP_DAYS = 7;
+
+/**
+ * 어제 기록과, 오늘 기록한 사람 가운데 처음인 사람과 돌아온 사람 수. 못 읽으면 null 이고 그 줄만 빠진다.
+ * 새 회원이 어제 날짜 기록까지 함께 적었으면 어제 기록이 있으므로 처음으로 세지 않는다.
+ */
+async function compareWithBefore(logs, dateStr) {
+    const yesterday = shiftDateStr(dateStr, -1);
+    const recentFrom = shiftDateStr(dateStr, -(RETURN_GAP_DAYS - 1));
+    try {
+        const recentLogs = (await getActivityBetween(recentFrom, yesterday)).filter(isActiveLog);
+        const recent = new Set(recentLogs.map(({ userId }) => userId));
+        const others = [...new Set(logs.map(({ userId }) => userId))].filter((userId) => !recent.has(userId));
+        const cameBack = await Promise.all(others.map((userId) => hasActivityBefore(userId, recentFrom)));
+        const returned = cameBack.filter(Boolean).length;
+        return {
+            yesterdayLogs: recentLogs.filter(({ date }) => date === yesterday),
+            first: others.length - returned,
+            returned
+        };
+    } catch (error) {
+        console.warn('[Today] Comparison with earlier days failed:', error.message);
+        return null;
+    }
+}
+
+const besideYesterday = (people) => (people > 0 ? ` (어제 ${people}명)` : '');
+
+/** 앱 주소 바로 위에 붙는 말. 어제보다 적을 때는 줄었다고 말하지 않는다. 낮에 물으면 늘 어제보다 적다. */
+function closingLine(today, yesterday) {
+    if (yesterday > 0 && today > yesterday) return `👏 어제보다 ${today - yesterday}명 더 함께했어요! 나도 기록하기`;
+    if (yesterday > 0 && today === yesterday) return '👏 어제만큼 함께했어요! 나도 기록하기';
+    return '📱 사진 한 장, 감사 한 줄이면 오늘도 기록이에요';
+}
+
 async function handleToday(sender, options = {}) {
     const dateStr = getTodayDateStr(options);
     const [, monthStr, dayStr] = dateStr.split('-');
@@ -97,29 +138,36 @@ async function handleToday(sender, options = {}) {
         return withAutoSections(records, invitation, dateStr, options);
     }
 
-    // 통계 계산
-    const dietCount = logs.filter(hasDiet).length;
-    const exerciseCount = logs.filter(hasExercise).length;
-    const sleepCount = logs.filter(hasSleep).length;
-    const gratitudeCount = logs.filter(hasGratitude).length;
-    const meditationCount = logs.filter(hasMeditation).length;
-    const uniqueUsers = new Set(logs.map(l => l.userId)).size;
-    const totalActivities = dietCount + exerciseCount + sleepCount + gratitudeCount;
+    const count = (has) => logs.filter(has).length;
+    const participants = countPeople(logs);
+    const area = AREAS[missionOf(dateStr).area];
+    const areaPeople = countPeople(logs.filter(area.has));
+    const [before, tier] = await Promise.all([compareWithBefore(logs, dateStr), getStreakTier(dateStr)]);
+    const yesterday = before ? countPeople(before.yesterdayLogs) : 0;
+    const meditationCount = count(hasMeditation);
 
-    let msg = `📋 해빛스쿨 오늘의 기록 (${month}/${day})\n━━━━━━━━━━━━━━━\n`;
-    msg += `👥 참여자: ${uniqueUsers}명\n`;
-    msg += `🍽 식단 기록: ${dietCount}건\n`;
-    msg += `🏃 운동 기록: ${exerciseCount}건\n`;
-    msg += `😴 수면 기록: ${sleepCount}건\n`;
-    msg += `📝 감사일기: ${gratitudeCount}건\n`;
-    if (meditationCount > 0) msg += `🧘 마음챙김: ${meditationCount}건\n`;
-    msg += `━━━━━━━━━━━━━━━\n`;
-    msg += `💪 총 ${totalActivities}건의 습관 기록! 대단해요!`;
-    // 앱 첫 화면 「커뮤니티 현황」과 같은 문구다.
-    const tier = await getStreakTier(dateStr);
-    if (tier) msg += `\n🔥 연속 기록 ${tier.label} ${tier.count}명`;
+    const areaYesterday = before ? countPeople(before.yesterdayLogs.filter(area.has)) : 0;
+    const newcomers = [
+        before?.first > 0 && `🌱 처음 기록한 분 ${before.first}명`,
+        before?.returned > 0 && `👋 돌아온 분 ${before.returned}명`
+    ].filter(Boolean).join(' · ');
 
-    return withAutoSections(msg, `📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}`, dateStr, options);
+    const counts = [
+        `📋 해빛스쿨 오늘의 기록 (${month}/${day})`,
+        `👥 ${participants}명이 기록했어요${besideYesterday(yesterday)}`,
+        `🥗 식단 ${count(hasDiet)} · 🏃 운동 ${count(hasExercise)} · 😴 수면 ${count(hasSleep)}`,
+        `📝 감사일기 ${count(hasGratitude)}${meditationCount > 0 ? ` · 🧘 명상 ${meditationCount}` : ''}`
+    ].join('\n');
+    const together = [
+        // !아침 이 권한 것의 결과. 그 행동을 했는지는 알 수 없어 분야 인원만 말한다.
+        areaPeople > 0 && `☀️ 오늘의 한 가지 「${area.label}」 ${areaPeople}명${besideYesterday(areaYesterday)}`,
+        newcomers,
+        // 앱 첫 화면 「커뮤니티 현황」과 같은 문구다.
+        tier && `🔥 연속 기록 ${tier.label} ${tier.count}명`
+    ].filter(Boolean).join('\n');
+    const msg = [counts, together].filter(Boolean).join('\n\n');
+
+    return withAutoSections(msg, `${closingLine(participants, yesterday)}\n${SHORT_APP_URL}`, dateStr, options);
 }
 
 module.exports = {

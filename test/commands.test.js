@@ -2,6 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
+// today.js 가 함께 부른다. 먼저 불러 두지 않으면 가짜 statsHelpers 를 문 채 남아 뒤의 테스트가 깨진다.
+require('../commands/morning');
+
 function loadWithMocks(targetPath, mocks) {
     const resolvedTarget = require.resolve(targetPath);
     const targetDir = path.dirname(resolvedTarget);
@@ -1534,9 +1537,12 @@ test('handleToday puts the game before the app address on empty and ordinary day
         {
             '../modules/appFirebase': {
                 getGalleryByDate: async () => logs,
+                getActivityBetween: async () => [],
+                hasActivityBefore: async () => false,
                 getStreakTier: async () => null
             },
             '../modules/statsHelpers': {
+                ...require('../modules/statsHelpers'),
                 hasDiet: () => true,
                 hasExercise: () => false,
                 hasSleep: () => false,
@@ -1567,10 +1573,10 @@ test('handleToday puts the game before the app address on empty and ordinary day
     );
 
     const ordinary = await loadToday([{ userId: 'a' }, { userId: 'b' }]).handleToday('테스트 사용자', { now });
-    assert.match(ordinary, /👥 참여자: 2명/);
+    assert.match(ordinary, /👥 2명이 기록했어요\n🥗 식단 2 · 🏃 운동 0 · 😴 수면 0\n📝 감사일기 0\n/);
     // 유튜브 블록은 예전처럼 빈 줄 하나 뒤 맨 끝에 붙는다.
     assert.ok(
-        ordinary.endsWith(`💪 총 2건의 습관 기록! 대단해요!\n\nGAME\n\n📱 나도 기록하러 가기 → 해빛스쿨 앱\n${SHORT_APP_URL}\n\nYOUTUBE_REC`),
+        ordinary.endsWith(`🌱 처음 기록한 분 2명\n\nGAME\n\n📱 사진 한 장, 감사 한 줄이면 오늘도 기록이에요\n${SHORT_APP_URL}\n\nYOUTUBE_REC`),
         `unexpected ending: ${JSON.stringify(ordinary.slice(-120))}`
     );
 });
@@ -1588,6 +1594,9 @@ test('an ordinary !오늘 with its game and its video fits before the KakaoTalk 
     const { handleToday } = loadWithMocks(path.join(__dirname, '..', 'commands', 'today.js'), {
         '../modules/appFirebase': {
             getGalleryByDate: async () => Array.from({ length: 200 }, (_, i) => ({ userId: `u${i}` })),
+            // 앞선 날의 기록은 100명, 오늘 온 나머지 100명 가운데 절반이 돌아온 사람이다.
+            getActivityBetween: async (from, to) => Array.from({ length: 100 }, (_, i) => ({ userId: `u${i}`, date: to })),
+            hasActivityBefore: async (userId) => Number(userId.slice(1)) % 2 === 0,
             getStreakTier: async () => ({ label: '100일 이상', count: 100 })
         },
         '../modules/statsHelpers': {
@@ -1602,7 +1611,7 @@ test('an ordinary !오늘 with its game and its video fits before the KakaoTalk 
         const now = new Date(Date.parse('2026-12-15T22:30:00+09:00') + day * 86400000);
         if (now.getUTCDay() === 1) continue;
         const reply = await handleToday('해빛이', { now });
-        assert.match(reply, /🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n📱/);
+        assert.match(reply, /👥 200명이 기록했어요 \(어제 100명\)\n[^]+\n🌱 처음 기록한 분 50명 · 👋 돌아온 분 50명\n🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n👏 .+\nhttps:\/\/habitschool\.kr\/\n/);
         // 카톡 미리보기는 글의 첫 링크로 만든다.
         assert.match(reply.match(/https?:\/\/\S+/)[0], /^https:\/\/game\.habitschool\.kr\/\w+$/);
         assert.ok(reply.length <= 480, `${reply.length}: ${reply}`);
