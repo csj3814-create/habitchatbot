@@ -1619,9 +1619,9 @@ test('an ordinary !오늘 with its game and its video fits before the KakaoTalk 
         const week = { 0: '🤝 이번 주 3번: 채운 분 50명\n', 2: '' }[weekday] ?? '🤝 이번 주 3번: 채운 분 50명 · 한 번 남은 분 50명\n';
         assert.ok((await handleToday('해빛이', { now })).includes(`돌아온 분 50명\n${week}🔥`));
         const reply = await handleToday('해빛이', { now });
-        assert.match(reply, /👥 200명이 기록했어요 \(어제 100명\)\n[^]+\n☀️ 오늘의 한 가지 「..」 200명\n🌱 처음 기록한 분 50명 · 👋 돌아온 분 50명\n(?:🤝 .+\n)?🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n👏 .+\nhttps:\/\/habitschool\.kr\/\n/);
+        assert.match(reply, /👥 200명이 기록했어요 \(어제 100명\)\n[^]+\n☀️ 오늘의 한 가지 「..」 200명\n🌱 처음 기록한 분 50명 · 👋 돌아온 분 50명\n(?:🤝 .+\n)?🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitnara\.com\/\w+\n\n👏 .+\nhttps:\/\/habitschool\.kr\/\n/);
         // 카톡 미리보기는 글의 첫 링크로 만든다.
-        assert.match(reply.match(/https?:\/\/\S+/)[0], /^https:\/\/game\.habitschool\.kr\/\w+$/);
+        assert.match(reply.match(/https?:\/\/\S+/)[0], /^https:\/\/game\.habitnara\.com\/\w+$/);
         // 긴 영상 제목은 여기서만 줄인다. !영상추천 은 제목을 그대로 말한다.
         assert.ok(reply.includes(`\n${title.slice(0, 40)}`) && !reply.includes(title) && /…\nhttps:\/\/youtu\.be\//.test(reply));
         assert.ok(reply.length <= 480, `${reply.length}: ${reply}`);

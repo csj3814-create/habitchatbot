@@ -49,7 +49,7 @@ test('the short lines in !오늘 name the same game as !게임, every day', asyn
 test('the short lines keep the game and its link when the game site does not answer', async () => {
     const down = () => { throw new Error('down'); };
     const lines = await todaysGameLines({ fetchImpl: fakeFetch({ '/api/recommend': down }).fetchImpl, now: 0 });
-    assert.equal(lines, `🎮 오늘의 게임: ${GAMES[0].title}\nhttps://game.habitschool.kr/${GAMES[0].path}`);
+    assert.equal(lines, `🎮 오늘의 게임: ${GAMES[0].title}\nhttps://game.habitnara.com/${GAMES[0].path}`);
 });
 
 test('every reply fits before the KakaoTalk fold, has one link and speaks of no prizes', async () => {
@@ -71,9 +71,9 @@ test('a game comes with its best record, how to play together and its short addr
     assert.match(reply, /👑 최고 기록 해빛이 12,431점\n/);
     assert.doesNotMatch(reply, /둘째/);
     assert.match(reply, /「친구 부르기」/);
-    assert.match(reply, /https:\/\/game\.habitschool\.kr\/sun\n/);
+    assert.match(reply, /https:\/\/game\.habitnara\.com\/sun\n/);
     assert.ok(asked.some((url) => url.includes('gameId=id-third-sun&board=all')));
-    assert.match(await handleGames('네온', { fetchImpl }), /https:\/\/game\.habitschool\.kr\/neon\n/);
+    assert.match(await handleGames('네온', { fetchImpl }), /https:\/\/game\.habitnara\.com\/neon\n/);
 });
 
 test('the games inside the garden are games of their own while the garden is live', async () => {
@@ -81,7 +81,7 @@ test('the games inside the garden are games of their own while the garden is liv
     for (const [wanted, title, path] of [['달리기', '해빛 달리기', 'run'], ['정원 알까기', '해빛 알까기', 'flick'], ['해빛 정원 낚시', '해빛 낚시', 'fish'], ['정원 발굴', '해빛 발굴', 'dig'], ['모래 거인 발굴', '모래 거인', 'sand'], ['해빛 정원', '해빛 정원', 'garden']]) {
         const reply = await handleGames(wanted, { fetchImpl });
         assert.ok(reply.startsWith(`🎮 ${title}\n`), wanted);
-        assert.ok(reply.includes(`https://game.habitschool.kr/${path}\n`), path);
+        assert.ok(reply.includes(`https://game.habitnara.com/${path}\n`), path);
     }
     const without = site({ '/api/recommend': { games: LIVE.games.filter(({ slug }) => slug !== 'garden') } });
     assert.doesNotMatch(await handleGames('', without), /달리기|알까기|낚시|해빛 발굴|정원/);
@@ -145,7 +145,7 @@ test('when the game site does not answer the room still gets a game and its link
         const { fetchImpl } = fakeFetch({ '/api/recommend': list });
         const reply = await handleGames('', { fetchImpl });
         assert.match(reply, /🎮 오늘 같이 할 게임: /);
-        assert.match(reply, /https:\/\/game\.habitschool\.kr\//);
+        assert.match(reply, /https:\/\/game\.habitnara\.com\//);
         assert.doesNotMatch(reply, /👑/);
     }
 });

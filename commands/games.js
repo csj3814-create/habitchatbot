@@ -10,7 +10,7 @@
  * (앱 js/game-card.js, 게임 사이트 docs/design.md 18절). 문구에도 보상 얘기를 넣지 않는다.
  */
 
-const ARCADE_URL = 'https://game.habitschool.kr';
+const ARCADE_URL = 'https://game.habitnara.com';
 const REQUEST_TIMEOUT_MS = 8000;
 const DAY_MS = 86400000;
 
