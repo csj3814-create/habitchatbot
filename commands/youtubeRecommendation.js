@@ -108,9 +108,12 @@ async function saveRecommendation(db, playlistId, dateStr, video) {
 }
 
 function buildYoutubeRecommendationMessage(video, options = {}) {
-    const title = trimText(video?.title) || '추천 영상';
+    const fullTitle = trimText(video?.title) || '추천 영상';
+    // 글이 길어 접히는 자리(밤 !오늘)에서만 titleLimit 을 준다.
+    const letters = [...fullTitle];
+    const title = letters.length > options.titleLimit ? `${letters.slice(0, options.titleLimit - 1).join('').trimEnd()}…` : fullTitle;
     const author = trimText(video?.author);
-    const description = normalizeSummaryText(video?.description || title);
+    const description = normalizeSummaryText(video?.description || fullTitle);
     const url = trimText(video?.url) || `https://www.youtube.com/watch?v=${video?.videoId || ''}`;
     const heading = options.heading || '오늘의 추천 영상';
     const lines = [heading, title];
@@ -119,7 +122,7 @@ function buildYoutubeRecommendationMessage(video, options = {}) {
         lines.push(`채널: ${author}`);
     }
 
-    if (description && description !== title) {
+    if (description && description !== fullTitle) {
         lines.push(description);
     }
 
@@ -156,7 +159,7 @@ async function handleYoutubeRecommendation(options = {}) {
         const selected = reused ? video : await saveRecommendation(db, playlistId, dateStr, video);
         const fullVideo = videos.find((item) => item.videoId === selected.videoId) || selected;
 
-        return buildYoutubeRecommendationMessage(fullVideo);
+        return buildYoutubeRecommendationMessage(fullVideo, { titleLimit: options.titleLimit });
     } catch (error) {
         console.warn('[YouTubeRecommendation] Failed to build recommendation:', error.message);
         return '오늘의 추천 영상을 불러오지 못했어요.\n잠시 뒤 !영상추천 으로 다시 확인해 주세요.';

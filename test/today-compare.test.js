@@ -13,7 +13,7 @@ const log = (userId, date = TODAY, areas = ['diet', 'exercise', 'mind']) =>
     ({ userId, date, awardedPoints: Object.fromEntries(areas.map((area) => [area, true])) });
 
 /** history: 오늘보다 앞선 모든 기록. 두 조회가 실제처럼 날짜로 걸러 읽는다. */
-async function tonight(todayLogs, history, overrides = {}) {
+async function tonight(todayLogs, history, overrides = {}, now = NOW) {
     const mocks = {
         '../modules/appFirebase': {
             getGalleryByDate: async () => todayLogs,
@@ -34,7 +34,7 @@ async function tonight(todayLogs, history, overrides = {}) {
     });
     own.forEach((file) => delete require.cache[file]);
     try {
-        return await require(own[0]).handleToday('', { now: NOW });
+        return await require(own[0]).handleToday('', { now });
     } finally {
         for (const [file, entry] of saved) {
             if (entry) require.cache[file] = entry;
@@ -51,7 +51,7 @@ test('!오늘 puts yesterday beside today and tells first-timers from those who 
     assert.match(reply, /👥 5명이 기록했어요 \(어제 2명\)/);
     // 6일 전에 기록한 사람은 돌아온 사람이 아니고, 7일 전이면 돌아온 사람이다(앱 복귀 보너스와 같다).
     assert.match(reply, /🌱 처음 기록한 분 1명 · 👋 돌아온 분 2명/);
-    assert.match(reply, /👏 어제보다 3명 더 함께했어요!/);
+    assert.match(reply, /👏 어제보다 3명 더! 나도 기록하기\nhttps:/);
 });
 
 test('!오늘 reports on the habit !아침 suggested, by the people who recorded in its area', async () => {
@@ -91,4 +91,22 @@ test('the night reply still goes out when earlier days cannot be read', async (t
         assert.match(reply, /☀️ 오늘의 한 가지 「/);
         assert.doesNotMatch(reply, /어제|처음 기록|돌아온|⚠️/);
     }
+});
+
+test('from Wednesday the night reply counts who has their three this week and who is one short', async () => {
+    const at = (dateStr) => new Date(`${dateStr}T22:30:00+09:00`);
+    const history = [
+        // 지난주 일요일 기록은 이번 주에 들지 않는다.
+        log('sunday', '2027-01-03'), log('sunday', '2027-01-04'),
+        ...['2027-01-04', '2027-01-05'].flatMap((date) => [log('steady', date), log('resting', date)]),
+        { userId: 'opened', date: '2027-01-04', steps: { count: 90 } }, log('opened', '2027-01-05')
+    ];
+    const night = async (dateStr, users) => (await tonight(users.map((user) => log(user, dateStr)), history, {}, at(dateStr))).match(/🤝 .+/)?.[0];
+
+    // resting 은 오늘 쉬었지만 이틀을 채워 한 번 남았다.
+    assert.equal(await night('2027-01-06', ['steady', 'sunday', 'opened', 'new']), '🤝 이번 주 3번: 채운 분 1명 · 한 번 남은 분 3명');
+    assert.equal(await night('2027-01-10', ['steady', 'sunday']), '🤝 이번 주 3번: 채운 분 1명');
+    assert.equal(await night('2027-01-10', ['new']), undefined);
+    assert.equal(await night('2027-01-05', ['steady']), undefined);
+    assert.equal(await night('2027-01-03', ['steady']), undefined);
 });

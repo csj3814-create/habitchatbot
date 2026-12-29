@@ -4,6 +4,7 @@ const path = require('node:path');
 
 // today.js 가 함께 부른다. 먼저 불러 두지 않으면 가짜 statsHelpers 를 문 채 남아 뒤의 테스트가 깨진다.
 require('../commands/morning');
+const { shiftDateStr } = require('../modules/statsHelpers');
 
 function loadWithMocks(targetPath, mocks) {
     const resolvedTarget = require.resolve(targetPath);
@@ -1582,8 +1583,9 @@ test('handleToday puts the game before the app address on empty and ordinary day
 });
 
 test('an ordinary !오늘 with its game and its video fits before the KakaoTalk fold', async () => {
-    const { getCatalogVideos, buildYoutubeRecommendationMessage } = require('../commands/youtubeRecommendation');
-    const longestVideo = getCatalogVideos().sort((a, b) => b.title.length - a.title.length)[0];
+    const { getCatalogVideos, handleYoutubeRecommendation } = require('../commands/youtubeRecommendation');
+    const { videoId, title } = getCatalogVideos().sort((a, b) => b.title.length - a.title.length)[0];
+    const catalog = [{ code: 'L1', kind: 'long', id: videoId, title }];
     const { todaysGameLines, GAMES } = require('../commands/games');
     const fetchImpl = async (url) => ({
         ok: true,
@@ -1593,9 +1595,12 @@ test('an ordinary !오늘 with its game and its video fits before the KakaoTalk 
     });
     const { handleToday } = loadWithMocks(path.join(__dirname, '..', 'commands', 'today.js'), {
         '../modules/appFirebase': {
-            getGalleryByDate: async () => Array.from({ length: 200 }, (_, i) => ({ userId: `u${i}` })),
-            // 앞선 날의 기록은 100명, 오늘 온 나머지 100명 가운데 절반이 돌아온 사람이다.
-            getActivityBetween: async (from, to) => Array.from({ length: 100 }, (_, i) => ({ userId: `u${i}`, date: to })),
+            getGalleryByDate: async () => Array.from({ length: 200 }, (_, i) => ({ userId: `u${i}`, awardedPoints: { diet: true, exercise: true, mind: true } })),
+            // 어제 기록은 100명(그 가운데 50명은 그제도), 오늘 온 나머지 100명 가운데 절반이 돌아온 사람이다.
+            getActivityBetween: async (from, to) => [
+                ...Array.from({ length: 100 }, (_, i) => ({ userId: `u${i}`, date: to })),
+                ...Array.from({ length: 50 }, (_, i) => ({ userId: `u${i}`, date: shiftDateStr(to, -1) }))
+            ],
             hasActivityBefore: async (userId) => Number(userId.slice(1)) % 2 === 0,
             getStreakTier: async () => ({ label: '100일 이상', count: 100 })
         },
@@ -1603,19 +1608,25 @@ test('an ordinary !오늘 with its game and its video fits before the KakaoTalk 
             ...require('../modules/statsHelpers'),
             ...Object.fromEntries(['hasDiet', 'hasExercise', 'hasSleep', 'hasGratitude', 'hasMeditation', 'isActiveLog'].map((name) => [name, () => true]))
         },
-        './youtubeRecommendation': { handleYoutubeRecommendation: async () => buildYoutubeRecommendationMessage(longestVideo) },
+        './youtubeRecommendation': { handleYoutubeRecommendation: (options) => handleYoutubeRecommendation({ ...options, enabled: true, db: createFakeRealtimeDb(), catalog }) },
         './games': { todaysGameLines: ({ now }) => todaysGameLines({ fetchImpl, now }) }
     });
     for (let day = 0; day < GAMES.length; day += 1) {
-        // 2026-12-15(화)부터 열하루: 월요일(21일)은 주간 베스트가 붙어 뺀다.
-        const now = new Date(Date.parse('2026-12-15T22:30:00+09:00') + day * 86400000);
-        if (now.getUTCDay() === 1) continue;
+        // 2027-01-05(화)부터 열하루: 월요일(11일)은 주간 베스트가 붙어 뺀다.
+        const now = new Date(Date.parse('2027-01-05T22:30:00+09:00') + day * 86400000);
+        const weekday = now.getUTCDay();
+        if (weekday === 1) continue;
+        const week = { 0: '🤝 이번 주 3번: 채운 분 50명\n', 2: '' }[weekday] ?? '🤝 이번 주 3번: 채운 분 50명 · 한 번 남은 분 50명\n';
+        assert.ok((await handleToday('해빛이', { now })).includes(`돌아온 분 50명\n${week}🔥`));
         const reply = await handleToday('해빛이', { now });
-        assert.match(reply, /👥 200명이 기록했어요 \(어제 100명\)\n[^]+\n🌱 처음 기록한 분 50명 · 👋 돌아온 분 50명\n🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n👏 .+\nhttps:\/\/habitschool\.kr\/\n/);
+        assert.match(reply, /👥 200명이 기록했어요 \(어제 100명\)\n[^]+\n☀️ 오늘의 한 가지 「..」 200명\n🌱 처음 기록한 분 50명 · 👋 돌아온 분 50명\n(?:🤝 .+\n)?🔥 .+\n\n🎮 오늘의 게임: .+\n👑 .+\nhttps:\/\/game\.habitschool\.kr\/\w+\n\n👏 .+\nhttps:\/\/habitschool\.kr\/\n/);
         // 카톡 미리보기는 글의 첫 링크로 만든다.
         assert.match(reply.match(/https?:\/\/\S+/)[0], /^https:\/\/game\.habitschool\.kr\/\w+$/);
+        // 긴 영상 제목은 여기서만 줄인다. !영상추천 은 제목을 그대로 말한다.
+        assert.ok(reply.includes(`\n${title.slice(0, 40)}`) && !reply.includes(title) && /…\nhttps:\/\/youtu\.be\//.test(reply));
         assert.ok(reply.length <= 480, `${reply.length}: ${reply}`);
     }
+    assert.ok((await handleYoutubeRecommendation({ enabled: true, db: createFakeRealtimeDb(), catalog })).includes(title));
 });
 
 test('handleToday appends weekly best records on KST Mondays', async () => {

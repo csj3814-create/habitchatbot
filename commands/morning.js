@@ -6,8 +6,9 @@
  * 방에는 인원만 말한다. 이름과 기록 내용은 쓰지 않는다.
  */
 
-const { getGalleryByDate } = require('../modules/appFirebase');
+const { getGalleryByDate, getActivityBetween } = require('../modules/appFirebase');
 const { hasDiet, hasExercise, hasMind, isActiveLog, getKstDateStr, shiftDateStr, daysBetween } = require('../modules/statsHelpers');
+const { weekdayOf, isRunning, countWeek } = require('../modules/weeklyThree');
 const { SHORT_APP_URL } = require('./guide');
 
 // tab 은 앱 주소의 # 뒤에 붙는 탭 이름이다. 마음 탭의 이름은 sleep 이다(habitschool js/auth.js hashTab).
@@ -54,6 +55,33 @@ async function yesterdayLine(dateStr, { label, has }) {
         : `👥 어제는 ${all}명이 기록했어요.`;
 }
 
+/** 월요일에 여는 「이번 주 3번 함께」. 지난주 인원을 못 읽으면 그 줄만 빠진다. */
+async function weekOpening(dateStr) {
+    let done = 0;
+    try {
+        const logs = await getActivityBetween(shiftDateStr(dateStr, -7), shiftDateStr(dateStr, -1));
+        done = countWeek(logs.filter(isActiveLog)).done;
+    } catch (error) {
+        console.warn('[Morning] Last week count failed:', error.message);
+    }
+    return [
+        '🤝 이번 주 3번 함께',
+        '이번 주에 세 번만 기록해 봐요. 하루에 하나만 올려도 한 번이에요.',
+        done > 0 && `지난주에는 ${done}명이 세 번 이상 기록했어요.`
+    ].filter(Boolean).join('\n');
+}
+
+/** 오늘의 한 가지 아래에 붙는 함께하는 이야기. 월요일은 이번 주를 열고, 다른 날은 어제 인원을 말한다. */
+async function togetherLines(dateStr, area) {
+    const weekday = isRunning(dateStr) ? weekdayOf(dateStr) : -1;
+    if (weekday === 0) return weekOpening(dateStr);
+    return [
+        await yesterdayLine(dateStr, area),
+        // 금·토·일이면 사흘이라, 금요일이 이번 주에 새로 시작할 수 있는 마지막 날이다.
+        weekday === 4 && '🤝 오늘 시작해도 이번 주 3번을 채울 수 있어요.'
+    ].filter(Boolean).join('\n');
+}
+
 async function handleMorning({ dateStr = getKstDateStr() } = {}) {
     const mission = missionOf(dateStr);
     const area = AREAS[mission.area];
@@ -63,7 +91,7 @@ async function handleMorning({ dateStr = getKstDateStr() } = {}) {
         `☀️ 오늘의 한 가지 (${month}/${day})`,
         `${area.icon} ${mission.title}`,
         mission.how,
-        await yesterdayLine(dateStr, area).then((line) => line && `\n${line}`),
+        await togetherLines(dateStr, area).then((line) => line && `\n${line}`),
         `\n📱 오늘 ${area.label} 기록하기\n${SHORT_APP_URL}#${area.tab}`
     ].filter(Boolean).join('\n');
 }

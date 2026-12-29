@@ -17,9 +17,13 @@ const {
 const { handleBestRecords } = require('./bestRecords');
 const { handleYoutubeRecommendation } = require('./youtubeRecommendation');
 const { todaysGameLines } = require('./games');
+const { mondayOf, weekSoFarLine } = require('../modules/weeklyThree');
 const { missionOf, AREAS } = require('./morning');
 // 밤 !오늘 을 본 사람이 바로 누를 수 있게 앱 주소를 한 줄로 붙인다(!안내 와 같은 짧은 주소).
 const { SHORT_APP_URL } = require('./guide');
+
+// 카톡은 500자쯤에서 글을 접는다. 영상 제목은 99자까지 있어(가운데 값 52자) 긴 것만 줄인다.
+const VIDEO_TITLE_LIMIT = 60;
 
 function getTodayDateStr(options = {}) {
     return options.now
@@ -61,7 +65,8 @@ async function appendAutoBestRecords(message, dateStr, options = {}) {
 async function appendAutoYoutubeRecommendation(message, options = {}) {
     const recommendation = await handleYoutubeRecommendation({
         now: options.now,
-        silentWhenDisabled: true
+        silentWhenDisabled: true,
+        titleLimit: VIDEO_TITLE_LIMIT
     });
 
     if (!recommendation) {
@@ -85,7 +90,7 @@ const countPeople = (logs) => new Set(logs.map(({ userId }) => userId)).size;
 const RETURN_GAP_DAYS = 7;
 
 /**
- * 어제 기록과, 오늘 기록한 사람 가운데 처음인 사람과 돌아온 사람 수. 못 읽으면 null 이고 그 줄만 빠진다.
+ * 어제 기록과 이번 주 기록, 오늘 기록한 사람 가운데 처음인 사람과 돌아온 사람 수. 못 읽으면 null 이고 그 줄만 빠진다.
  * 새 회원이 어제 날짜 기록까지 함께 적었으면 어제 기록이 있으므로 처음으로 세지 않는다.
  */
 async function compareWithBefore(logs, dateStr) {
@@ -99,6 +104,8 @@ async function compareWithBefore(logs, dateStr) {
         const returned = cameBack.filter(Boolean).length;
         return {
             yesterdayLogs: recentLogs.filter(({ date }) => date === yesterday),
+            // 앞선 엿새를 읽었으니 일요일에도 월요일부터 모두 들어 있다.
+            weekLogs: [...recentLogs.filter(({ date }) => date >= mondayOf(dateStr)), ...logs.map(({ userId }) => ({ userId, date: dateStr }))],
             first: others.length - returned,
             returned
         };
@@ -112,7 +119,7 @@ const besideYesterday = (people) => (people > 0 ? ` (어제 ${people}명)` : '')
 
 /** 앱 주소 바로 위에 붙는 말. 어제보다 적을 때는 줄었다고 말하지 않는다. 낮에 물으면 늘 어제보다 적다. */
 function closingLine(today, yesterday) {
-    if (yesterday > 0 && today > yesterday) return `👏 어제보다 ${today - yesterday}명 더 함께했어요! 나도 기록하기`;
+    if (yesterday > 0 && today > yesterday) return `👏 어제보다 ${today - yesterday}명 더! 나도 기록하기`;
     if (yesterday > 0 && today === yesterday) return '👏 어제만큼 함께했어요! 나도 기록하기';
     return '📱 사진 한 장, 감사 한 줄이면 오늘도 기록이에요';
 }
@@ -162,6 +169,7 @@ async function handleToday(sender, options = {}) {
         // !아침 이 권한 것의 결과. 그 행동을 했는지는 알 수 없어 분야 인원만 말한다.
         areaPeople > 0 && `☀️ 오늘의 한 가지 「${area.label}」 ${areaPeople}명${besideYesterday(areaYesterday)}`,
         newcomers,
+        before && weekSoFarLine(dateStr, before.weekLogs),
         // 앱 첫 화면 「커뮤니티 현황」과 같은 문구다.
         tier && `🔥 연속 기록 ${tier.label} ${tier.count}명`
     ].filter(Boolean).join('\n');
