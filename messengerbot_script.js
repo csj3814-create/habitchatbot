@@ -24,12 +24,21 @@
  * [v5 업데이트] 환영 답장 끝에 앱 주소와 !안내.
  * 서버가 2xx가 아닌 답(401, 429, Render 오류 페이지)을 줘도 예외로 버리지 않고 읽는다.
  * 올릴 답이 없으면 방에는 아무것도 올리지 않고, HTTP 상태와 본문 앞 100자를 오류 로그(Log.e)로 남긴다.
+ *
+ * [v6 업데이트] 잠든 서버에 보낸 예약 명령을 Render가 거절하면(429 등) 기다렸다가 다시 보낸다.
  */
 
 const SERVER_URL = "https://habitchatbot.onrender.com/api/messengerbot";
 
 // Render 인스턴스가 유휴 상태에서 깨어나는 데 50초 이상 걸릴 수 있어 60초로 잡는다.
 const SERVER_TIMEOUT_MS = 60000;
+
+// 잠든 서버에 온 요청을 Render가 기다리게 하지 않고 바로 429 "Too Many Requests"로 돌려보낼 때가 있다
+// (2026-12-31 08:00 예약 !아침). 간격을 늘려 가며 다시 보낸다(모두 7분 30초).
+// 예약 글만 다시 보낸다. 사람은 답이 없으면 스스로 다시 치므로, 함께 다시 보내면 같은 답이 여러 번 올라가고
+// !연결처럼 한 번만 처리돼야 하는 명령이 두 번 갈 수 있다.
+const RETRY_WAITS_MS = [30000, 60000, 120000, 240000];
+const RETRY_STATUSES = [429, 502, 503];
 const OPEN_CHAT_BOT_NAME = "오픈채팅봇";
 const OPEN_CHAT_WELCOME_PREFIX = "식습관 운동습관 잠습관";
 const OPEN_CHAT_AUTO_COMMANDS = {
@@ -105,6 +114,87 @@ function extractCommandMessage(msg, sender) {
     return withoutBang;
 }
 
+// 서버에 보내고 답을 방에 올린다. attempt는 지금까지 다시 보낸 횟수.
+function sendToServer(postData, replier, attempt) {
+    try {
+        // 타임아웃 60초: Render 인스턴스가 유휴 상태에서 깨어날 때 50초 이상 걸릴 수 있다.
+        // 15초로는 콜드 스타트마다 실패했다.
+        var requestStartedAt = Date.now();
+        // post() 대신 execute()를 쓴다. 상태 코드를 알 수 있고, 본문을 HTML로 고치지 않고 그대로 받는다.
+        var res = org.jsoup.Jsoup.connect(SERVER_URL)
+            .header("Content-Type", "application/json")
+            .header("x-api-key", API_KEY)
+            .requestBody(JSON.stringify(postData))
+            .ignoreContentType(true)
+            // 2xx가 아니어도 예외로 버리지 않고 본문을 읽는다. JSON에 reply가 있을 때만 방에 올린다.
+            .ignoreHttpErrors(true)
+            .timeout(SERVER_TIMEOUT_MS)
+            .method(org.jsoup.Connection.Method.POST)
+            .execute();
+
+        var status = res.statusCode();
+        var bodyText = String(res.body());
+        // "수신" 로그 시각과 비교하면 지연이 서버인지 폰인지 바로 보인다.
+        Log.i("서버 응답 " + (Date.now() - requestStartedAt) + "ms / HTTP " + status + " / 메시지: " + postData.msg);
+
+        // 서버 응답 (JSON 형식: {"reply": "...", "followups": [...]})
+        var responseJson = parseServerReply(bodyText);
+
+        // JSON이 아니면 우리 서버가 아니라 Render가 낸 답이다. 우리 서버의 429는 JSON이라 다시 보내지 않는다.
+        if (!responseJson && postData.sender === OPEN_CHAT_BOT_NAME
+            && RETRY_STATUSES.indexOf(status) > -1 && attempt < RETRY_WAITS_MS.length) {
+            retryLater(postData, replier, attempt);
+            return;
+        }
+
+        if (!responseJson || (!responseJson.reply && !(responseJson.followups && responseJson.followups.length))) {
+            // 올릴 답이 없다. 401(키 틀림: 폰의 API_KEY가 Render 값과 같은지 확인), 429(요청 많음),
+            // Render 오류 페이지, 보낸 사람 제한 뒤의 빈 답 등. 방에는 아무것도 올리지 않고 상태와 본문 앞부분만 남긴다.
+            // 키는 남기지 않는다.
+            Log.e("서버 답에 올릴 내용 없음 (HTTP " + status + "): " + normalizeMessageText(bodyText).substring(0, 100));
+            return;
+        }
+
+        if (responseJson.reply) {
+            replier.reply(responseJson.reply);
+        }
+
+        if (responseJson.followups && responseJson.followups.length) {
+            for (var index = 0; index < responseJson.followups.length; index++) {
+                var followup = responseJson.followups[index];
+                if (!followup) {
+                    continue;
+                }
+
+                java.lang.Thread.sleep(150);
+                replier.reply(followup);
+            }
+        }
+
+    } catch (e) {
+        Log.e("서버 통신 에러: " + e.message);
+        // 타임아웃 등 에러 시 사용자에게 알림. 다시 보낸 것이면 몇 분 지난 뒤라 올리지 않는다.
+        if (attempt === 0 && e.message && e.message.indexOf("timed out") > -1) {
+            replier.reply("⏳ 서버 응답이 늦어지고 있어요. 잠시 후 다시 시도해주세요!");
+        }
+    }
+}
+
+// 기다리는 동안 다른 메시지를 막지 않게 새 스레드에서 기다린다.
+function retryLater(postData, replier, attempt) {
+    var waitMs = RETRY_WAITS_MS[attempt];
+    Log.i("서버가 아직 안 깨어남. " + (waitMs / 1000) + "초 뒤 다시 보냄 / 메시지: " + postData.msg);
+    new java.lang.Thread(function() {
+        // 스레드 밖으로 나간 예외는 앱을 멈출 수 있어 여기서 잡는다.
+        try {
+            java.lang.Thread.sleep(waitMs);
+            sendToServer(postData, replier, attempt + 1);
+        } catch (e) {
+            Log.e("다시 보내기 에러: " + e.message);
+        }
+    }).start();
+}
+
 function response(room, msg, sender, isGroupChat, replier, imageDB, packageName) {
     try {
         Log.i("수신 -> 방: " + room + " / 보낸분: " + sender + " / 메시지: " + msg);
@@ -147,58 +237,8 @@ function response(room, msg, sender, isGroupChat, replier, imageDB, packageName)
             isGroupChat: isGroupChat
         };
 
-        // HTTP POST 요청 전송 (Jsoup 사용)
-        // 타임아웃 60초: Render 인스턴스가 유휴 상태에서 깨어날 때 50초 이상 걸릴 수 있다.
-        // 15초로는 콜드 스타트마다 실패했다.
-        var requestStartedAt = Date.now();
-        // post() 대신 execute()를 쓴다. 상태 코드를 알 수 있고, 본문을 HTML로 고치지 않고 그대로 받는다.
-        var res = org.jsoup.Jsoup.connect(SERVER_URL)
-            .header("Content-Type", "application/json")
-            .header("x-api-key", API_KEY)
-            .requestBody(JSON.stringify(postData))
-            .ignoreContentType(true)
-            // 2xx가 아니어도 예외로 버리지 않고 본문을 읽는다. JSON에 reply가 있을 때만 방에 올린다.
-            .ignoreHttpErrors(true)
-            .timeout(SERVER_TIMEOUT_MS)
-            .method(org.jsoup.Connection.Method.POST)
-            .execute();
-
-        var status = res.statusCode();
-        var bodyText = String(res.body());
-        // "수신" 로그 시각과 비교하면 지연이 서버인지 폰인지 바로 보인다.
-        Log.i("서버 응답 " + (Date.now() - requestStartedAt) + "ms / HTTP " + status + " / 메시지: " + cleanMsg);
-
-        // 서버 응답 (JSON 형식: {"reply": "...", "followups": [...]})
-        var responseJson = parseServerReply(bodyText);
-        if (!responseJson || (!responseJson.reply && !(responseJson.followups && responseJson.followups.length))) {
-            // 올릴 답이 없다. 401(키 틀림: 폰의 API_KEY가 Render 값과 같은지 확인), 429(요청 많음),
-            // Render 오류 페이지, 보낸 사람 제한 뒤의 빈 답 등. 방에는 아무것도 올리지 않고 상태와 본문 앞부분만 남긴다.
-            // 키는 남기지 않는다.
-            Log.e("서버 답에 올릴 내용 없음 (HTTP " + status + "): " + normalizeMessageText(bodyText).substring(0, 100));
-            return;
-        }
-
-        if (responseJson.reply) {
-            replier.reply(responseJson.reply);
-        }
-
-        if (responseJson.followups && responseJson.followups.length) {
-            for (var index = 0; index < responseJson.followups.length; index++) {
-                var followup = responseJson.followups[index];
-                if (!followup) {
-                    continue;
-                }
-
-                java.lang.Thread.sleep(150);
-                replier.reply(followup);
-            }
-        }
-
+        sendToServer(postData, replier, 0);
     } catch (e) {
-        Log.e("서버 통신 에러: " + e.message);
-        // 타임아웃 등 에러 시 사용자에게 알림
-        if (e.message && e.message.indexOf("timed out") > -1) {
-            replier.reply("⏳ 서버 응답이 늦어지고 있어요. 잠시 후 다시 시도해주세요!");
-        }
+        Log.e("메시지 처리 에러: " + e.message);
     }
 }

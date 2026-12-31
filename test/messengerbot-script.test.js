@@ -11,7 +11,7 @@ const SERVER_REPLY_BODY = JSON.stringify({
 
 const PLACEHOLDER_KEY = 'PUT_YOUR_MESSENGER_API_KEY_HERE';
 
-// server: 서버가 돌려줄 상태 코드와 Jsoup 이 받은 본문 그대로(res.body()).
+// server: 서버가 돌려줄 상태 코드와 Jsoup 이 받은 본문 그대로(res.body()). 배열이면 부를 때마다 차례로, 마지막 것은 계속.
 // apiKey: 폰에서처럼 플레이스홀더 자리에 넣을 키(테스트용 가짜 값).
 function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_BODY }, { apiKey } = {}) {
     const scriptPath = path.join(__dirname, '..', 'messengerbot_script.js');
@@ -25,6 +25,9 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
     const methods = [];
     const logs = [];
     const timeouts = [];
+    const sleeps = [];
+    let inThread = false;
+    const answers = [].concat(server);
     const ignoreHttpErrorsCalls = [];
 
     function Thread(callback) {
@@ -32,10 +35,17 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
     }
 
     Thread.prototype.start = function start() {
-        this.callback();
+        inThread = true;
+        try {
+            this.callback();
+        } finally {
+            inThread = false;
+        }
     };
 
-    Thread.sleep = function sleep() {};
+    Thread.sleep = function sleep(ms) {
+        sleeps.push({ ms, inThread });
+    };
 
     const context = {
         JSON,
@@ -84,6 +94,8 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
                                 return this;
                             },
                             execute() {
+                                const server = answers.length > 1 ? answers.shift() : answers[0];
+                                if (server.error) throw new Error(server.error);
                                 // 진짜 Jsoup 처럼 2xx 가 아니면 ignoreHttpErrors(true) 없이는 예외를 던진다.
                                 const ok = server.status >= 200 && server.status < 300;
                                 if (!ok && ignoreHttpErrorsCalls.at(-1) !== true) {
@@ -115,6 +127,7 @@ function loadMessengerbotScript(server = { status: 200, bodyText: SERVER_REPLY_B
         methods,
         logs,
         timeouts,
+        sleeps,
         ignoreHttpErrorsCalls
     };
 }
@@ -366,6 +379,73 @@ test('messengerbot script waits long enough for a Render cold start', () => {
         timeouts[0] >= 60000,
         `expected at least a 60s timeout, got ${timeouts[0]}ms`
     );
+});
+
+test('messengerbot script tries again when Render turns away the request that should wake the server', () => {
+    const { response, requests, sleeps, logs } = loadMessengerbotScript([
+        { status: 429, bodyText: 'Too Many Requests' },
+        { status: 502, bodyText: '<html>Bad Gateway</html>' },
+        { status: 503, bodyText: '' },
+        { status: 200, bodyText: JSON.stringify({ reply: '오늘의 한 가지' }) }
+    ]);
+    const { replier, replies } = createReplier();
+
+    response('오픈채팅봇', '!아침', '오픈채팅봇', false, replier);
+
+    assert.deepEqual(replies, ['오늘의 한 가지']);
+    assert.equal(requests.length, 4);
+    assert.deepEqual(requests[3], requests[0]);
+    // 다른 메시지를 막지 않게 모두 새 스레드에서 기다린다.
+    assert.deepEqual(sleeps, [30000, 60000, 120000].map((ms) => ({ ms, inThread: true })));
+    assert.deepEqual(logs.filter((log) => log.level === 'error'), []);
+});
+
+test('messengerbot script gives up quietly after the last try', () => {
+    const { response, requests, sleeps, logs } = loadMessengerbotScript({ status: 429, bodyText: 'Too Many Requests' });
+    const { replier, replies } = createReplier();
+
+    response('오픈채팅봇', '!아침', '오픈채팅봇', false, replier);
+
+    assert.deepEqual(replies, []);
+    assert.equal(requests.length, 5);
+    assert.deepEqual(sleeps.map(({ ms }) => ms), [30000, 60000, 120000, 240000]);
+    assert.equal(logs.filter((log) => log.level === 'error').length, 1);
+});
+
+test("messengerbot script does not repeat a request our own server answered", () => {
+    for (const server of [
+        { status: 429, bodyText: JSON.stringify({ version: '2.0', template: { outputs: [] } }) },
+        { status: 503, bodyText: JSON.stringify({ reply: '죄송해요.' }) },
+        { status: 401, bodyText: JSON.stringify({ error: 'invalid API key' }) },
+        { status: 500, bodyText: 'Internal Server Error' }
+    ]) {
+        const { response, requests } = loadMessengerbotScript(server);
+        response('오픈채팅봇', '!아침', '오픈채팅봇', false, createReplier().replier);
+        assert.equal(requests.length, 1, `HTTP ${server.status}`);
+    }
+});
+
+test("messengerbot script does not repeat a member's own command", () => {
+    const { response, requests } = loadMessengerbotScript({ status: 429, bodyText: 'Too Many Requests' });
+    const { replier, replies } = createReplier();
+
+    response('최석재', '!연결 123456', '테스트 사용자', true, replier);
+
+    assert.equal(requests.length, 1);
+    assert.deepEqual(replies, []);
+});
+
+test('messengerbot script posts the timeout notice only for the first try', () => {
+    const timedOut = { error: 'Read timed out' };
+    const first = createReplier();
+    loadMessengerbotScript(timedOut).response('오픈채팅봇', '!아침', '오픈채팅봇', false, first.replier);
+    assert.equal(first.replies.length, 1);
+
+    const later = createReplier();
+    const { response, logs } = loadMessengerbotScript([{ status: 429, bodyText: 'Too Many Requests' }, timedOut]);
+    response('오픈채팅봇', '!아침', '오픈채팅봇', false, later.replier);
+    assert.deepEqual(later.replies, []);
+    assert.equal(logs.filter((log) => log.level === 'error').length, 1);
 });
 
 test('messengerbot script sends follow-up replies after the primary reply when the server returns them', () => {
